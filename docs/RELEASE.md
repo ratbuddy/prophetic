@@ -21,13 +21,15 @@ catalog README in open-mpc/mpc-vst-plugins.
 | 8 | Public GitHub repo with a `vX.Y.Z` tag | https://github.com/ratbuddy/prophetic; the tag must contain `tools/make_plugin.py` and `LICENSE`; tags are never moved once the catalog lists them | per release; v0.1.0 done (moved once, 2026-11-19, before the listing: the address-list fix, row 10); v0.1.1 done; v0.2.0 |
 | 9 | Attach the source zip to the GitHub release of the tag | `kp-sim-prophetic-<version>.zip` from step 5: the only download with the SDK submodule in it (GitHub's own "Source code" zips leave submodules out). Never attach a built plugin: the catalog's nightly check flags any `*-mpc-armv7.zip` as a licence risk | per release; v0.1.0, v0.1.1 done; v0.2.0 |
 | 10 | Git history | the dev history has factory program names in one commit message and in 13 earlier file versions (gone from HEAD); no ROM bytes or tables in any of its 382 blobs. Published as a fresh history (one root commit); the dev history stays local on branch `dev-history`, never pushed. Re-published 2026-11-19 as one root commit again, so the earlier `romdata/` address lists (stretches of ROM pointer tables, [H8.md](H8.md) "Address lists") are in no public commit; the plugin built from it is byte-identical to the tested one | done |
-| 11 | `tested.json` at the repo root | one entry per device test, as above, read from the default branch; `id` kp-sim-prophetic; a Gen2 (64-bit) test needs "Gen2" in `device`, else the catalog counts it as Gen1. Without an entry for the newest release the listing loses its Verified badge | per release; 0.1.0, 0.1.1, 0.2.0 done |
-| 12 | Catalog listing | pull request to open-mpc/mpc-vst-plugins adding only `catalog/plugins/kp-sim-prophetic.json` (below); its PR check runs `tools/catalog_build.py --check-registry` | merged 2026-11-21: open-mpc/mpc-vst-plugins#1015 (later versions need no PR: the nightly build reads the newest release); review round 1: `author` ratbuddy, "bit-exact" out of the summary (it held for the DSP board against the reference emulator, not for the whole instrument or against hardware), the `romdata/` address lists packed so no stretch of them reproduces a ROM table ([H8.md](H8.md), "Address lists") |
+| 11 | `tested.json` at the repo root | one entry per device test, as above, read from the default branch; `id` kp-sim-prophetic; a Gen2 (64-bit) test needs "Gen2" in `device`, else the catalog counts it as Gen1. The catalog counts a Gen2 test only for a version with an aarch64 release zip, which a build-yourself entry never has, so these Live III entries do not give the Verified badge: the listing shows as Listed (`catalog.json` of 2026-12-01: `tier` "listed", `verified_on` [], `bar_missing` "tested"; `verified_on()` in the catalog's `tools/catalog_build.py`). Only a Gen1 test, or a catalog change, would | per release; 0.1.0, 0.1.1, 0.2.0 done |
+| 12 | Catalog listing | pull request to open-mpc/mpc-vst-plugins adding only `catalog/plugins/kp-sim-prophetic.json` (below); its PR check runs `tools/catalog_build.py --check-registry` | merged 2026-11-21: open-mpc/mpc-vst-plugins#1015 (later versions need no PR: the nightly build reads the newest release); review round 1: `author` ratbuddy, "bit-exact" out of the summary (it held for the DSP board against the reference emulator, not for the whole instrument or against hardware), the `romdata/` address lists packed so no stretch of them reproduces a ROM table ([H8.md](H8.md), "Address lists"). Screenshot: open-mpc/mpc-vst-plugins#1299 (2026-12-01), `docs/screenshots/catalog.png` (PLAY > PERF, 1280 x 640 for the card's 2:1 frame) pinned to commit 1d48511 |
 
 ## Catalog entry
 
 `catalog/plugins/kp-sim-prophetic.json` for the repository https://github.com/ratbuddy/prophetic.
-No versions or checksums: the catalog reads the tags.
+No versions or checksums: the catalog reads the tags. A new release needs no catalog PR: the "Catalog build"
+workflow (nightly at 03:17 UTC, and whenever a change to the catalog is merged) lists the newest `vX.Y.Z` tag that has the build script.
+The `style` is the catalog maintainers' choice from its fixed list.
 
 ```json
 {
@@ -37,6 +39,7 @@ No versions or checksums: the catalog reads the tags.
   "repo": "ratbuddy/prophetic",
   "kind": "instrument",
   "license": "GPL-3.0-or-later",
+  "screenshot": "https://raw.githubusercontent.com/ratbuddy/prophetic/1d485115f713544c8108e2788aec883396e00ebb/docs/screenshots/catalog.png",
   "summary": "The Korg Prophecy's synthesis, built on your computer from your own Prophecy v2.0 ROMs: their DSP programs and sound-engine firmware, translated to C++. 128 programs, every parameter, Performance Editor, arpeggiator, 1-8 voices. Gen2; tested on an MPC Live III.",
   "distribution": "build-yourself",
   "requires_user_files": [
@@ -49,7 +52,7 @@ No versions or checksums: the catalog reads the tags.
     "docs_url": "https://github.com/ratbuddy/prophetic/blob/{tag}/README.md#make-the-plugin-rom-owners",
     "needs": ["Python 3.9+", "Internet once (the compiler download)"]
   },
-  "style": "synth",
+  "style": "physical-modeling",
   "tags": ["emulation", "firmware-derived", "physical-modelling", "arpeggiator", "polyphonic", "gen2", "korg"],
   "components": [
     { "id": "kp-sim-prophetic", "name": "Prophetic", "kind": "instrument", "uid": "KpPr" }
