@@ -30,7 +30,7 @@ SDK = REPO / "extern" / "mpc-plugin-builder-sdk"
 STAGE = REPO / "out" / "mpc" / "Prophecy"
 
 SOURCES = [
-    "plugins/Prophecy/src/Prophecy.cpp",
+    "plugins/Prophecy/src/Prophecy.cpp", "plugins/Prophecy/src/model_slots.inc",
     "engine/src/synth.h", "engine/src/synth.cpp", "engine/src/poly.h", "engine/src/poly.cpp", "engine/src/arp.h", "engine/src/arp.cpp",
     "engine/src/prophecy_board.h", "engine/src/prophecy_board.cpp",
     "engine/src/control/h8ctl.h", "engine/src/control/h8ctl.cpp",

@@ -18,14 +18,14 @@ py tools/gen_prophecy_skin.py                                                   
 |---|---|
 | PLAY | PERF, DEFINE, ARP/GLB |
 | OSC | OSC, OSC KT, PITCH EG, VOICE |
-| MODEL | STD, COMB, MOD, O1 VPM, O2 VPM, BRASS, REED, PLUCK |
+| MODEL | OSC1, OSC2: the models the program's OSC Set uses (below) |
 | MIX | MIXER, SHAPE |
 | FILTER | FILTER1, FILTER2 |
 | AMP | AMP, AMP EG |
 | EG/LFO | EG1-4, LFO1-4 |
 | FX | DIST/WAH, CHO/DLY, REV/EQ |
 
-32 pages, the MPC's maximum (sub-pages count towards it). Each page is 4 rows of 4 controls; the Q-Link banks run by
+26 pages (the MPC allows 32; sub-pages count towards it). Each page is 4 rows of 4 controls; the Q-Link banks run by
 row, top row first (`Bank Direction: RowTopDown`), so an 8-knob unit (Force) takes the top two rows. Program Mode
 Q-Links (knobs set to the program) are the PERF page's.
 
@@ -54,6 +54,22 @@ controllers to 0, as the V55 does). Bipolar positions reach a CC as 0..127 aroun
 range. Neither the skin nor a Q-Link can tell the plugin a finger left a wheel, so nothing springs back.
 `plugin_test`: Wheel 1 +63 and Wheel 2 127 sound sample for sample like pitch bend +63/64 and CC#1 127, and differ
 from not moving them.
+
+## Model pages (plugin parameters 739-770)
+
+A page list is fixed when the plugin loads (a tab cannot be shown or hidden), so instead of one page per oscillator
+model, MODEL has two pages that follow OSC Set: OSC1 and OSC2 show the controls of the model in that slot, and the
+header names it (OSC2 says when the OSC Set has none: Brass, Reed and Pluck use OSC1 only). A page's Q-Link map is
+fixed too, so the slots are bound to 32 helper parameters, Model1 Ctrl 1-16 and Model2 Ctrl 1-16 (0..1):
+
+| Direction | What the plugin does |
+|---|---|
+| helper moved (screen, Q-Link, automation) | the parameter the slot's active model has at that position (`plugins/Prophecy/src/model_slots.inc`, generated from `tools/gen_prophecy_ui.py`'s model pages) takes the value, scaled to its range |
+| program, OSC Set, an edit or a Perf Knob changes that parameter | the helper moves to match; its value shows the parameter's own text (`formatValue`) |
+
+Each slot holds one variant per model (label, control, help), shown only while OSC1 / OSC2 Model has that model. A
+choice-list parameter steps on a knob (the readout shows the name); a two-way one is a toggle. Automating a helper
+means "control k of whatever model is active".
 
 ## Readability
 

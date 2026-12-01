@@ -58,6 +58,8 @@
 #include <sched.h>
 #endif
 
+#include "model_slots.inc"   // kModelSlots: what Model1/Model2 Ctrl 1-16 edit per model (tools/gen_prophecy_skin.py)
+
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
 #endif
@@ -199,7 +201,10 @@ public:
 	// the skin's HELP switch and the control whose help shows (0 none, 1-16 the page's slots): the MPC skin
 	// draws and switches only what is bound to a parameter, so these UI-only values are parameters; no sound
 	static constexpr int kHelp = kRibbonZ + 1, kHelpItem = kHelp + 1;
-	static constexpr int kNumParams = kHelpItem + 1;
+	// Model1 Ctrl 1-16, Model2 Ctrl 1-16 (0..1): the skin's MODEL > OSC1 / OSC2 pages. Each edits the parameter
+	// its slot's active model has at that position (kModelSlots) and shows its value; they follow OSC Set
+	static constexpr int kModelCtl1 = kHelpItem + 1;
+	static constexpr int kNumParams = kModelCtl1 + 32;
 
 	static mpc::PluginInfo makeInfo()
 	{
@@ -355,6 +360,27 @@ public:
 				hi.automatable = true;
 				addParam(hi);
 			}
+			for (int s = 1; s <= 2; s++)
+				for (int k = 1; k <= 16; k++)
+				{
+					const std::string id = "m" + std::to_string(s) + "_" + std::to_string(k);
+					const std::string name = "Model" + std::to_string(s) + " Ctrl " + std::to_string(k);
+					addParam(mpc::floatParam(id.c_str(), name.c_str(), 0.0f, 1.0f, 0.0f, "", 3));
+				}
+			for (int s = 0; s < 2; s++)
+				for (int m = 0; m < 8; m++)
+					for (int k = 0; k < 16; k++)
+					{
+						helper_target_[s][m][k] = -1;
+						if (const char *n = kModelSlots[s][m][k])
+						{
+							for (int i = 0; i < kp::prm::kCount; i++)
+								if (!std::strcmp(kp::prm::kDefs[i].name, n))
+									helper_target_[s][m][k] = i;
+							if (helper_target_[s][m][k] < 0)
+								std::fprintf(stderr, "KP Sim Prophetic: model_slots.inc names %s, which is no parameter\n", n);
+						}
+					}
 		}
 #ifdef __linux__
 		// the device's processor, for tuning the build (Content/device_info.txt, written at load)
@@ -477,6 +503,15 @@ public:
 			out = b;
 			return true;
 		}
+		if (index >= kModelCtl1 && index < kModelCtl1 + 32)
+		{
+			const int s = (index - kModelCtl1) / 16, k = (index - kModelCtl1) % 16;
+			const int os = shown_oscset_.load(std::memory_order_relaxed);
+			const int m = os < 0 ? 0 : kp::prm::model_of(os, s + 1);
+			const int t = m > 0 && m < 8 ? helper_target_[s][m][k] : -1;
+			out = t >= 0 ? kp::prm::text(kp::prm::kDefs[t], raw_of(t)) : "-";
+			return true;
+		}
 		if (index == kLoad)
 		{
 			char b[16];
@@ -586,6 +621,7 @@ public:
 		const int restore = restore_program_.exchange(-1);
 		if (restore >= 0)
 		{
+			load_hold_ = int(0.5 * (ctx.sampleRate > 0 ? ctx.sampleRate : 44100.0));   // Engine Load keeps its value for 0.5 s
 			host_program_ = currentProgram();
 			load_program(restore, true);            // project: program, then its edited values
 			if (staged_valid_.exchange(false))      // and its Define edits and arpeggio patterns
@@ -607,8 +643,10 @@ public:
 		}
 		if (revert_volume_.exchange(false))
 			set(kVolume, user_volume_.load());      // the master volume is not part of a program
+		model_helpers_in();
 		sync_edits();
 		sync_controllers();
+		model_helpers_out();
 		if (first_added > 0)
 			resync_voices(first_added);
 		update_arp();
@@ -670,9 +708,14 @@ public:
 		{
 			const double used = std::chrono::duration<double>(std::chrono::steady_clock::now() - t_start).count();
 			const double pct = 100.0 * used * ctx.sampleRate / n;
-			avg_load_ += (pct - avg_load_) * std::min(1.0, n / ctx.sampleRate);
-			worst_load_ = pct > worst_load_ ? pct : worst_load_ - (worst_load_ - avg_load_) * std::min(1.0, n / (3.0 * ctx.sampleRate));
-			set(kLoad, float(avg_load_ < 100.0 ? avg_load_ : 100.0));
+			if (load_hold_ > 0)   // a project / state load reloads the program: that spike is not the engine's load
+				load_hold_ -= n;
+			else
+			{
+				avg_load_ += (pct - avg_load_) * std::min(1.0, n / ctx.sampleRate);
+				worst_load_ = pct > worst_load_ ? pct : worst_load_ - (worst_load_ - avg_load_) * std::min(1.0, n / (3.0 * ctx.sampleRate));
+				set(kLoad, float(avg_load_ < 100.0 ? avg_load_ : 100.0));
+			}
 			// MIDI Log: one load line per second (exact over that second, the log thread writes it)
 			acc_used_ += used;
 			acc_real_ += n / ctx.sampleRate;
@@ -719,6 +762,7 @@ private:
 		if (p < 0 || p >= synth_.program_count())
 			return;
 		applied_program_ = p;
+		helpers_fresh_ = true;   // the model helpers take the program's values, nothing is written back this block
 		restoring_ = keep_values;
 		synth_.program(p);
 		synth_.midi_cc(1, mod_);
@@ -1178,6 +1222,53 @@ private:
 		apply_moves(m);
 	}
 
+	// Model1/Model2 Ctrl k: the parameter the slot's active model has at position k (-1: none)
+	int model_target(int s, int k) const
+	{
+		const int m = kp::prm::model_of(raw_of(osc_set_index()), s + 1);
+		return m > 0 && m < 8 ? helper_target_[s][m][k] : -1;
+	}
+
+	// a helper moved (screen, Q-Link, automation): its parameter takes the value, scaled to its range
+	void model_helpers_in()
+	{
+		if (helpers_fresh_)
+			return;
+		for (int s = 0; s < 2; s++)
+			for (int k = 0; k < 16; k++)
+			{
+				const int t = model_target(s, k);
+				const float h = get(kModelCtl1 + 16 * s + k);
+				if (t < 0 || std::fabs(h - helper_written_[s][k]) < 1e-5f)
+					continue;
+				const kp::prm::Def &d = kp::prm::kDefs[t];
+				const int raw = d.lo + int(std::lround(std::clamp(h, 0.0f, 1.0f) * float(d.hi - d.lo)));
+				set(kFirstProgParam + t, plain_of(t, raw));
+			}
+	}
+
+	// the helpers show their parameters' values (after a program change, OSC Set, an edit, a Perf Knob ...)
+	void model_helpers_out()
+	{
+		helpers_fresh_ = false;
+		shown_oscset_.store(raw_of(osc_set_index()), std::memory_order_relaxed);
+		for (int s = 0; s < 2; s++)
+			for (int k = 0; k < 16; k++)
+			{
+				const int t = model_target(s, k);
+				float h = 0.0f;
+				if (t >= 0)
+				{
+					const kp::prm::Def &d = kp::prm::kDefs[t];
+					h = d.hi > d.lo ? float(raw_of(t) - d.lo) / float(d.hi - d.lo) : 0.0f;
+				}
+				const int i = kModelCtl1 + 16 * s + k;
+				if (std::fabs(h - get(i)) > 1e-5f)
+					set(i, h);
+				helper_written_[s][k] = h;
+			}
+	}
+
 	// knobs a MIDI message turned: their parameters and the edits they made follow
 	void apply_moves(const kp::Synth::KnobMoves &m)
 	{
@@ -1363,7 +1454,11 @@ private:
 	std::array<std::array<std::uint8_t, 128>, kp::Arp::kPatterns> pattern_bytes_{};   // the 10 patterns (edited)
 	std::vector<std::array<std::uint8_t, 9>> preset_assign_;   // per program: Controller Assignment
 	int ca_shown_[9] = { 1, 6, 7, 8, 21, 22, 23, 1, 0 };      // Controller Assignment the engine has
-	std::array<int, 6> ctl_sent_{};   // Wheel 1, Wheel 2, Wheel 3+, Wheel 3-, Ribbon X, Ribbon Z as last sent
+	std::array<int, 6> ctl_sent_{};
+	int helper_target_[2][8][16];            // Model<s> Ctrl <k> -> kDefs index per model (-1 none)
+	float helper_written_[2][16] = {};          // helper values as last set from their parameters
+	bool helpers_fresh_ = true;                 // until the first sync: take values, write nothing back
+	std::atomic<int> shown_oscset_{ -1 };       // OSC Set the helpers show (read by formatValue)   // Wheel 1, Wheel 2, Wheel 3+, Wheel 3-, Ribbon X, Ribbon Z as last sent
 	int pe_sel_[2] = { -1, -1 }, pe_shown_[4] = {};
 	bool pe_refresh_ = true, pat_refresh_ = true;
 	int pat_sel_[2] = { -1, -1 };
@@ -1423,6 +1518,7 @@ public:
 
 private:
 	double worst_load_ = 0, avg_load_ = 0;
+	int load_hold_ = 0;   // frames left in which Engine Load keeps its value (after a state load)
 	double acc_used_ = 0, acc_real_ = 0, acc_peak_ = 0, acc_asleep_ = 0;   // the current second (audio thread)
 	std::atomic<double> pub_avg_{ 0 }, pub_peak_{ 0 }, pub_asleep_{ 0 }, pub_time_{ 0 };   // the last full second
 	std::atomic<int> pub_cpu_{ -1 };

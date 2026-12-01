@@ -539,6 +539,28 @@ int main(int argc, char **argv)
 			check(peak > 1e-3 && op == om && moved > 1e-3, c.what);
 		}
 	}
+	{
+		// Model1/Model2 Ctrl 1-16 (MODEL > OSC1 / OSC2) edit and show the active model's parameters
+		Instance m(entry);
+		m.disp(effSetProgram, 0, 0);
+		m.run(0.5);
+		const int oscset = m.param("OSC Set"), h1 = m.param("Model1 Ctrl 1"), h2 = m.param("Model2 Ctrl 1");
+		m.e->setParameter(m.e, oscset, 9 / 11.0f);   // 10 Brass: OSC1 Brass, no OSC2
+		m.run(0.3);
+		const int instr = m.param("O1B Instr");
+		std::printf("     OSC Set %s: Model1 Ctrl 1 %s (O1B Instr %s), Model2 Ctrl 1 %s\n", m.display(oscset).c_str(),
+		            m.display(h1).c_str(), m.display(instr).c_str(), m.display(h2).c_str());
+		check(m.display(h1) == m.display(instr) && m.display(h2) == "-", "Brass: Model1 Ctrl 1 shows the Brass instrument, OSC2's helpers none");
+		m.e->setParameter(m.e, h1, 1.0f);
+		m.run(0.2);
+		std::printf("     Model1 Ctrl 1 to the end: O1B Instr %s, Model1 Ctrl 1 %s\n", m.display(instr).c_str(), m.display(h1).c_str());
+		check(m.display(instr) == "Horn" && m.display(h1) == "Horn", "turning Model1 Ctrl 1 edits the Brass instrument");
+		m.e->setParameter(m.e, oscset, 0.0f);   // 1 Std/Std
+		m.run(0.3);
+		const int wave = m.param("O1S Wave");
+		std::printf("     OSC Set %s: Model1 Ctrl 1 %s (O1S Wave %s)\n", m.display(oscset).c_str(), m.display(h1).c_str(), m.display(wave).c_str());
+		check(m.display(h1) == m.display(wave) && m.display(h2) == m.display(m.param("O2S Wave")), "Std/Std: the helpers follow OSC Set to the Standard models");
+	}
 	std::printf("%s (%d failures)\n", fails ? "FAIL" : "PASS", fails);
 	return fails ? 1 : 0;
 }
