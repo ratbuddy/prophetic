@@ -492,6 +492,53 @@ int main(int argc, char **argv)
 		std::printf("     Voices 1 -> %s during a note: largest difference %.3g (peak %.3f)\n", a.display(a.param("Voices")).c_str(), diff, peak);
 		check(peak > 1e-3 && oa == ob, "Voices raised during a note: no dropout, the note plays on sample for sample");
 	}
+	{
+		// the panel controllers: a Wheel 1 / Wheel 2 parameter move sounds exactly like the MIDI message the
+		// program assigns to it (every factory program: Wheel 1 pitch bend, Wheel 2 CC#1)
+		auto capture = [](Instance &v, double seconds) {
+			std::vector<float> o;
+			float *out[2] = { v.l.data(), v.r.data() };
+			for (int k = int(seconds * 44100 / 128); k > 0; k--)
+			{
+				v.e->processReplacing(v.e, nullptr, out, 128);
+				o.insert(o.end(), v.l.begin(), v.l.end());
+				o.insert(o.end(), v.r.begin(), v.r.end());
+			}
+			return o;
+		};
+		struct Case { const char *param; float norm; int s, d1, d2; const char *what; };
+		const Case cases[] = {
+			{ "Wheel 2", 1.0f, 0xB0, 1, 127, "Wheel 2 at 127 sounds the same as MIDI CC#1 127" },
+			{ "Wheel 1", 1.0f, 0xE0, 0, 8192 / 128 + 63, "Wheel 1 at +63 sounds the same as pitch bend +63/64" },
+		};
+		for (const Case &c : cases)
+		{
+			Instance p(entry), m(entry), still(entry);
+			for (Instance *v : { &p, &m, &still })
+			{
+				v->disp(effSetProgram, 0, 60);
+				v->run(0.8);
+				v->midi(0x90, 60, 100);
+				v->run(0.3);
+			}
+			p.e->setParameter(p.e, p.param(c.param), c.norm);
+			if (c.s == 0xE0)
+				m.midi(0xE0, (8192 + 63 * 128) & 127, (8192 + 63 * 128) >> 7);
+			else
+				m.midi(c.s, c.d1, c.d2);
+			const auto op = capture(p, 1.0), om = capture(m, 1.0), os = capture(still, 1.0);
+			double diff = 0, peak = 0, moved = 0;
+			for (size_t i = 0; i < op.size(); i++)
+			{
+				diff = std::max(diff, double(std::fabs(op[i] - om[i])));
+				moved = std::max(moved, double(std::fabs(op[i] - os[i])));
+				peak = std::max(peak, double(std::fabs(om[i])));
+			}
+			std::printf("     %s %s: largest difference %.3g from the MIDI message, %.3g from not moving it (peak %.3f)\n", c.param,
+			            p.display(p.param(c.param)).c_str(), diff, moved, peak);
+			check(peak > 1e-3 && op == om && moved > 1e-3, c.what);
+		}
+	}
 	std::printf("%s (%d failures)\n", fails ? "FAIL" : "PASS", fails);
 	return fails ? 1 : 0;
 }

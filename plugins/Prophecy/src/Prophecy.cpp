@@ -192,7 +192,11 @@ public:
 	static constexpr int kMidiLog = kMidiIn1 + 3;                // on: every MIDI message received goes to Content/midi_log.txt
 	static constexpr int kIdleSleep = kMidiLog + 1;              // stop the engine during silence (saves CPU)
 	static constexpr int kVoices = kIdleSleep + 1;               // polyphony: engines, one per voice (1 = the Prophecy)
-	static constexpr int kNumParams = kVoices + 1;
+	// the panel's performance controllers: Wheel 1, Wheel 2, the log's sprung Wheel 3 and its ribbon
+	// (X position, Z pressure); each sends what the program's Controller Assignment gives it
+	static constexpr int kWheel1 = kVoices + 1, kWheel2 = kWheel1 + 1, kWheel3 = kWheel2 + 1;
+	static constexpr int kRibbonX = kWheel3 + 1, kRibbonZ = kRibbonX + 1;
+	static constexpr int kNumParams = kRibbonZ + 1;
 
 	static mpc::PluginInfo makeInfo()
 	{
@@ -332,6 +336,11 @@ public:
 			}
 			addParam(mpc::boolParam("idle_sleep", "Idle Sleep", true));
 			addParam(mpc::intParam("voices", "Voices", 1, kp::PolySynth::kMaxVoices, 1));
+			addParam(mpc::intParam("wheel1", "Wheel 1", -64, 63, 0));
+			addParam(mpc::intParam("wheel2", "Wheel 2", 0, 127, 0));
+			addParam(mpc::intParam("wheel3", "Wheel 3", -64, 63, 0));
+			addParam(mpc::intParam("ribbon_x", "Ribbon X", 0, 127, 0));
+			addParam(mpc::intParam("ribbon_z", "Ribbon Z", 0, 127, 0));
 		}
 #ifdef __linux__
 		// the device's processor, for tuning the build (Content/device_info.txt, written at load)
@@ -585,6 +594,7 @@ public:
 		if (revert_volume_.exchange(false))
 			set(kVolume, user_volume_.load());      // the master volume is not part of a program
 		sync_edits();
+		sync_controllers();
 		if (first_added > 0)
 			resync_voices(first_added);
 		update_arp();
@@ -733,6 +743,7 @@ private:
 			if (!keep_values)
 				set(kCtlAssign1 + k, float(ca_shown_[k]));
 		}
+		ctl_sent_.fill(0);   // the program change set the assigned controllers to 0: re-send the positions
 		pe_refresh_ = true;   // the Define editor shows the new program's slot
 		update_models();
 	}
@@ -825,6 +836,8 @@ private:
 			{
 				ca_shown_[k] = v;
 				synth_.set_program_extra(kp::Synth::kExtraFirst + k, v);
+				if (k < 6)
+					ctl_sent_[size_t(k)] = 0;   // reassigned (the old controller was reset): send the position to the new one
 			}
 		}
 		sync_pe_define();
@@ -1113,6 +1126,44 @@ private:
 		return synth_.controller_value(0x10 + c - 3);
 	}
 
+	// Wheel 1, Wheel 2, Wheel 3 (its + and - halves are separate controllers) and the ribbon: a
+	// position that changed goes out as what the program's Controller Assignment gives it, as the V55
+	// sends the panel's. Positions start at 0, which is where a program change leaves them.
+	void sync_controllers()
+	{
+		const int w3 = getInt(kWheel3);
+		const std::array<int, 6> v = { getInt(kWheel1), getInt(kWheel2), w3 > 0 ? std::min(127, w3 * 2) : 0,
+		                               w3 < 0 ? std::min(127, -w3 * 2) : 0, getInt(kRibbonX), getInt(kRibbonZ) };
+		for (int k = 0; k < 6; k++)
+			if (v[size_t(k)] != ctl_sent_[size_t(k)])
+			{
+				ctl_sent_[size_t(k)] = v[size_t(k)];
+				send_assigned(ca_shown_[k], v[size_t(k)], k == 0);
+			}
+	}
+
+	// code: Controller Assignment (0 Off, 1 PBend+/-, 2 PBend+, 3 PBend-, 4 ATouch, 5.. CC#0..95);
+	// v: -64..63 for a centred controller (bipolar), else 0..127
+	void send_assigned(int code, int v, bool bipolar)
+	{
+		if (code <= 0 || code > 100)
+			return;
+		if (code <= 3)
+		{
+			int b = bipolar ? v : v / 2;   // -64..63
+			if (code == 2) b = std::max(0, b);
+			if (code == 3) b = bipolar ? std::min(0, b) : -b;
+			synth_.pitch_bend(std::clamp(8192 + b * 128, 0, 16383));
+			return;
+		}
+		kp::Synth::KnobMoves m;
+		if (code == 4)
+			synth_.aftertouch(bipolar ? std::min(127, std::abs(v) * 2) : v, &m);
+		else
+			apply_nrpn(synth_.midi_cc(code - 5, bipolar ? v + 64 : v, &m));
+		apply_moves(m);
+	}
+
 	// knobs a MIDI message turned: their parameters and the edits they made follow
 	void apply_moves(const kp::Synth::KnobMoves &m)
 	{
@@ -1298,6 +1349,7 @@ private:
 	std::array<std::array<std::uint8_t, 128>, kp::Arp::kPatterns> pattern_bytes_{};   // the 10 patterns (edited)
 	std::vector<std::array<std::uint8_t, 9>> preset_assign_;   // per program: Controller Assignment
 	int ca_shown_[9] = { 1, 6, 7, 8, 21, 22, 23, 1, 0 };      // Controller Assignment the engine has
+	std::array<int, 6> ctl_sent_{};   // Wheel 1, Wheel 2, Wheel 3+, Wheel 3-, Ribbon X, Ribbon Z as last sent
 	int pe_sel_[2] = { -1, -1 }, pe_shown_[4] = {};
 	bool pe_refresh_ = true, pat_refresh_ = true;
 	int pat_sel_[2] = { -1, -1 };
