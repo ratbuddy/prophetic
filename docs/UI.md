@@ -53,7 +53,9 @@ A position goes out when it changes and again after a program change (the progra
 controllers to 0, as the V55 does). Bipolar positions reach a CC as 0..127 around 64 and pitch bend as +-64/64 of the
 range. Neither the skin nor a Q-Link can tell the plugin a finger left a wheel, so nothing springs back.
 `plugin_test`: Wheel 1 +63 and Wheel 2 127 sound sample for sample like pitch bend +63/64 and CC#1 127, and differ
-from not moving them.
+from not moving them. A project saved with Wheel 2 at 127 reopens with it there and sends it: sample for sample
+like the same project with Wheel 2 at 0 and CC#1 127. On the device (MPC Live III, MPC OS 3.10.1, 2026-12-01) the
+wheels and the ribbon play as expected.
 
 ## Model pages (plugin parameters 739-770)
 
@@ -125,6 +127,5 @@ About 11.8 MB decoded in all (the 0.1.1 skin: 12.9 MB), the same for 1 page or 3
 |---|---|
 | Sub-pages under a function key | `fnKeySubIndex` is documented; how the key shows them is not |
 | Text heights | the line-height reading of the font height (above) |
-| Ribbon | the XYPad widget is marked "less tested" in the SDK reference |
 | Help switch | visibility by `IndexedEnabling` / `RangedEnabling` on the Help parameters; two invalidating handles on one entry are assumed to mean "both" |
 | TUI.json size | 2.3 MB (most of it the help text), against about 0.4 MB for the ui.json skin |

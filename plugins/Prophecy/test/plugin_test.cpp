@@ -1,7 +1,9 @@
 // End-to-end checks of the built plugin through its VST2 interface (a minimal host, like the MPC):
 // parameter edits change the sound, a saved project restores its edits, a preset change clears
 // edits but keeps Volume, OSC Set loads the oscillator-model defaults and the model displays follow,
-// the arpeggiator latches, the Performance Editor knobs edit and restore, NRPN switches work.
+// the arpeggiator latches, the Performance Editor knobs edit and restore, NRPN switches work, the
+// wheels sound like their MIDI messages, the MODEL pages edit, and a project saved with a MODEL page
+// edit, a wheel position or by 0.1.x restores.
 // Usage: plugin_test <path to the native plugin library>
 #include "mpc_vst2_abi.h"
 
@@ -10,6 +12,7 @@
 #include <cmath>
 #include <fstream>
 #include <thread>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -115,6 +118,38 @@ struct Instance
 		return std::vector<char>((char *)p, (char *)p + n);
 	}
 };
+
+// A saved project ("MPCP" | u32 version | u32 count | {u8 idLen, id, f32 plain[, f32 normalised]}* | u32
+// extraLen | extra) with only its first `keep` parameters (what an older version saved), and parameter
+// `id` given the plain value `plain` (no normalised value: the loader then uses the plain one).
+std::vector<char> edit_chunk(const std::vector<char> &c, std::uint32_t keep, const char *id = nullptr, float plain = 0)
+{
+	std::uint32_t version = 0, n = 0, kept = 0;
+	std::memcpy(&version, &c[4], 4);
+	std::memcpy(&n, &c[8], 4);
+	std::vector<char> out(c.begin(), c.begin() + 12);
+	size_t pos = 12;
+	for (std::uint32_t k = 0; k < n; k++)
+	{
+		const size_t len = size_t(std::uint8_t(c[pos])), size = 1 + len + (version >= 2 ? 8 : 4);
+		std::vector<char> e(c.begin() + long(pos), c.begin() + long(pos + size));
+		pos += size;
+		if (k >= keep)
+			continue;
+		if (id && std::string(&e[1], len) == id)
+		{
+			const float none = -1.0f;
+			std::memcpy(&e[1 + len], &plain, 4);
+			if (version >= 2)
+				std::memcpy(&e[1 + len + 4], &none, 4);
+		}
+		out.insert(out.end(), e.begin(), e.end());
+		kept++;
+	}
+	std::memcpy(&out[8], &kept, 4);
+	out.insert(out.end(), c.begin() + long(pos), c.end());   // the plugin's own state
+	return out;
+}
 
 } // namespace
 
@@ -560,6 +595,74 @@ int main(int argc, char **argv)
 		const int wave = m.param("O1S Wave");
 		std::printf("     OSC Set %s: Model1 Ctrl 1 %s (O1S Wave %s)\n", m.display(oscset).c_str(), m.display(h1).c_str(), m.display(wave).c_str());
 		check(m.display(h1) == m.display(wave) && m.display(h2) == m.display(m.param("O2S Wave")), "Std/Std: the helpers follow OSC Set to the Standard models");
+	}
+	{
+		// a project saved with a MODEL page edit and Wheel 2 up reopens with both; a project saved by
+		// 0.1.x (none of the wheel, help and MODEL page parameters) reopens with its edits
+		Instance a(entry);
+		a.disp(effSetProgram, 0, 60);
+		a.run(0.5);
+		const int oscset = a.param("OSC Set"), h1 = a.param("Model1 Ctrl 1"), instr = a.param("O1B Instr");
+		const int w1 = a.param("Wheel 1"), w2 = a.param("Wheel 2"), help = a.param("Help");
+		a.e->setParameter(a.e, oscset, 9 / 11.0f);   // 10 Brass
+		a.run(0.3);
+		a.e->setParameter(a.e, h1, 1.0f);            // MODEL > OSC1: Instrument to the end (Horn)
+		a.e->setParameter(a.e, w2, 1.0f);            // Wheel 2 at 127
+		a.run(0.3);
+		const auto saved = a.chunk();
+		{
+			Instance b(entry);
+			b.disp(effSetChunk, 0, VstIntPtr(saved.size()), (void *)saved.data());
+			b.run(0.8);
+			std::printf("     restored: OSC Set %s, O1B Instr %s, Model1 Ctrl 1 %s, Wheel 2 %s\n", b.display(oscset).c_str(),
+			            b.display(instr).c_str(), b.display(h1).c_str(), b.display(w2).c_str());
+			check(b.display(oscset) == a.display(oscset) && b.display(instr) == "Horn" && b.display(h1) == "Horn",
+			      "a project restores a MODEL page edit, and the page shows it");
+		}
+		{
+			// restored at 127, Wheel 2 sounds exactly like the same project with Wheel 2 at 0 and CC#1 127 sent
+			const auto at0 = edit_chunk(saved, ~0u, "wheel2", 0.0f);
+			Instance p(entry), m(entry), still(entry);
+			p.disp(effSetChunk, 0, VstIntPtr(saved.size()), (void *)saved.data());
+			m.disp(effSetChunk, 0, VstIntPtr(at0.size()), (void *)at0.data());
+			still.disp(effSetChunk, 0, VstIntPtr(at0.size()), (void *)at0.data());
+			m.midi(0xB0, 1, 127);
+			std::vector<float> o[3];
+			Instance *v[3] = { &p, &m, &still };
+			for (int i = 0; i < 3; i++)
+			{
+				v[i]->run(0.8);
+				v[i]->midi(0x90, 60, 100);
+				float *out[2] = { v[i]->l.data(), v[i]->r.data() };
+				for (int k = int(1.0 * 44100 / 128); k > 0; k--)
+				{
+					v[i]->e->processReplacing(v[i]->e, nullptr, out, 128);
+					o[i].insert(o[i].end(), v[i]->l.begin(), v[i]->l.end());
+					o[i].insert(o[i].end(), v[i]->r.begin(), v[i]->r.end());
+				}
+			}
+			double diff = 0, moved = 0, peak = 0;
+			for (size_t i = 0; i < o[0].size(); i++)
+			{
+				diff = std::max(diff, double(std::fabs(o[0][i] - o[1][i])));
+				moved = std::max(moved, double(std::fabs(o[0][i] - o[2][i])));
+				peak = std::max(peak, double(std::fabs(o[1][i])));
+			}
+			std::printf("     restored Wheel 2 %s: largest difference %.3g from CC#1 127, %.3g from Wheel 2 at 0 (peak %.3f)\n",
+			            p.display(w2).c_str(), diff, moved, peak);
+			check(p.display(w2) == "127" && peak > 1e-3 && o[0] == o[1] && moved > 1e-3, "a project restores Wheel 2's position and sends it");
+		}
+		{
+			const auto old = edit_chunk(saved, std::uint32_t(w1));   // the parameters before Wheel 1: a 0.1.x project
+			Instance c(entry);
+			c.disp(effSetChunk, 0, VstIntPtr(old.size()), (void *)old.data());
+			c.run(0.8);
+			std::printf("     0.1.x project (%d of %d parameters): O1B Instr %s, Model1 Ctrl 1 %s, Wheel 2 %s, Help %s\n", w1,
+			            c.e->numParams, c.display(instr).c_str(), c.display(h1).c_str(), c.display(w2).c_str(), c.display(help).c_str());
+			check(c.display(oscset) == a.display(oscset) && c.display(instr) == "Horn" && c.display(h1) == "Horn" &&
+			          c.display(w2) == "0" && c.display(help) == a.display(help),
+			      "a 0.1.x project restores its edits, the MODEL page shows them, the new parameters start at their defaults");
+		}
 	}
 	std::printf("%s (%d failures)\n", fails ? "FAIL" : "PASS", fails);
 	return fails ? 1 : 0;
