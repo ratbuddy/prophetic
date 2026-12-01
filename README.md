@@ -70,6 +70,16 @@ See [docs/PLAN.md](docs/PLAN.md).
 
 ## MPC plugin (Live III / XL)
 
+| PLAY > PERF | FILTER > FILTER1 |
+|---|---|
+| ![PLAY > PERF: Perf Knobs, Volume, Transpose, Voices, PE switches, wheels and ribbon](docs/screenshots/play-perf.png) | ![FILTER > FILTER1](docs/screenshots/filter1.png) |
+| **MODEL > OSC1** (OSC Set 10 Brass) | **EG/LFO > EG1** with HELP on |
+| ![MODEL > OSC1 showing the Brass model's controls](docs/screenshots/model-osc1-brass.png) | ![EG/LFO > EG1 with the help panel open on Attack Vel](docs/screenshots/eg1-help.png) |
+| **PLAY > PERF on a Force**: the 8 knobs take two rows | |
+| ![PLAY > PERF with the two Force knob sets marked](docs/screenshots/play-perf-force.png) | |
+
+Mockups of the 0.2.0 screen: the skin's pages, labels and help text with placeholder values, not captures from the device. The MPC draws the key bar at the bottom.
+
 | Step | Command / action |
 |---|---|
 | Build | `py tools/stage_mpc.py` (stages `out/mpc/Prophecy` from the engine, generated H8 code, the compiled DSP programs in `generated/dspaot` (from the Windows build or `make -C engine dspaot`) and your local data, then runs the SDK's `build.py`) |
@@ -82,7 +92,7 @@ See [docs/PLAN.md](docs/PLAN.md).
 | Define | PLAY > DEFINE page: Performance Editor Define (pick PE set and knob; set the parameter it edits, its left / right values and curve) and Arpeggio Pattern Define (pick a step of the selected pattern; set tone, velocity, gate, timing offset; arpeggio type and octave alternation); the wheel / ribbon / pedal Controller Assignment as automation; projects keep all of it |
 | Pads | MIDI only reaches the plugin (no pad hardware access): pitch bend, channel and polyphonic aftertouch (pressure on the last key played) and CCs all work as on the Prophecy; MIDI In 1-2 on the PLAY > DEFINE page show the last messages received (newest first) |
 | Your programs | put Prophecy SysEx files (`.syx`: single program, bank, all programs, all data or arpeggio pattern dumps) in `Content\User\` of the plugin folder: their programs follow the factory ones as presets `U001 ...` (MIDI: bank select CC32 = 2, 3, ... + program change), their arpeggio patterns replace the ROM's |
-| Edit | 525 program parameters (every parameter that reaches the sound engine), most of them on 32 pages; the rest are automatable. Edits reach the engine the way the Prophecy's panel edits do; projects save the program plus your edits. See [docs/PARAMS.md](docs/PARAMS.md) |
+| Edit | 525 program parameters (every parameter that reaches the sound engine), most of them on the screen's 26 pages; the rest are automatable. Edits reach the engine the way the Prophecy's panel edits do; projects save the program plus your edits. See [docs/PARAMS.md](docs/PARAMS.md) |
 | Performance Editor | PLAY > PERF page: Perf Knob 1-5 and PE1-4 On, set by each program; a knob edits the parameters its switched-on PE sets are assigned to, computed as the Prophecy does (checked against the oracle); MIDI CC19-23 turn the knobs, NRPN 00 06-00 09 switch the sets |
 | Arpeggiator | PLAY > ARP/GLB page: On, Pattern (Up, Down, Alt1, Alt2, Random and the user patterns Pat1-5 from your ROM; selecting one loads its stored settings), Octave 1-4, Step 1/4..1/16T, Gate (% or Step), Velocity (Key, fixed or Step), Latch, Key Sync (Off by default, as on the Prophecy: the first step waits for the arpeggio clock), Sort, scan zone, BPM, Vel / Gate Int; follows the MPC's tempo and locks to its grid while the transport plays; note sequences match the Prophecy's V55 in 34 captured scenarios (`engine/src/arp.h`); NRPN 00 01-00 05 as on the Prophecy |
 | Global | PLAY > ARP/GLB page: Master Tune (430-450 Hz), Dly/Rev On (the Global Delay/Reverb bypass); as automation: User Scale 1 and 2, Knob1-5 Ctrl (the MIDI message that turns each PE knob, default CC19-23), Arp Vel / Gate Ctrl (the controller that scales arpeggio velocity / gate), Transpose Position; Transpose on PLAY > PERF |
