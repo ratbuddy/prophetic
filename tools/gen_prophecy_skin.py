@@ -122,7 +122,11 @@ def text_style(px, colour, style="SemiBold", just="left verticallyCentred", case
                ("colour", colour), ("justification", just), ("case", case))
 
 
-def label(kind, px, colour, style="SemiBold", just="left verticallyCentred", text=None, handle="Data", case="Original"):
+def label(kind, px, colour, style="SemiBold", just="left verticallyCentred", text=None, handle=None, case="Original"):
+    # A label draws only while its handle exists, fixed text included (device test, 0.2.0): text bound to
+    # "Invalid" or to "Data" on a page (no Data there) stays blank. Page-level fixed text therefore binds
+    # to Parameter 0 (Volume, always there); inside a control definition pass handle="Data".
+    handle = handle or ("Parameter 0" if kind == "Text" else "Data")
     pairs = [("version", 1), ("textStyle", text_style(px, colour, style, just, case)), ("type", kind), ("handleName", handle)]
     if text is not None:
         pairs.append(("text", text))
@@ -221,15 +225,20 @@ def render_wheel(bipolar):
     return rows
 
 
-def led_button(w, h, on, led_y=None):
+def led_button(w, h, on, led_y=None, body=True, led=True):
+    """A push button: body (rubber, drop shadow) and LED. A switch's segments draw the body as a separate
+    image under their caption and the LED as the button's own (transparent) image above it, so the caption
+    never sits on top of the button (text above a button can take its touches)."""
     c = K.Canvas(w, h)
-    K.rrect(c, 1, 3, w - 2, h - 4, 7.0, K.with_alpha(RGB("ff000000"), 150))
-    K.rrect(c, 1, 1, w - 2, h - 4, 7.0, K.vgrad(1, h - 3, RGB("ff3d3e44"), RGB("ff2a2b30")))
-    K.rrect_outline(c, 1, 1, w - 2, h - 4, 7.0, 1.0, RGB("ff0c0c0d"))
-    ly = led_y if led_y is not None else (h - 4) / 2.0 + 1
-    if on:
-        K.circle(c, w / 2.0, ly, 11, K.with_alpha(RGB(C_ACCENT), 70))
-    K.circle(c, w / 2.0, ly, 6, RGB(C_ACCENT) if on else RGB("ff4a2d14"))
+    if body:
+        K.rrect(c, 1, 3, w - 2, h - 4, 7.0, K.with_alpha(RGB("ff000000"), 150))
+        K.rrect(c, 1, 1, w - 2, h - 4, 7.0, K.vgrad(1, h - 3, RGB("ff3d3e44"), RGB("ff2a2b30")))
+        K.rrect_outline(c, 1, 1, w - 2, h - 4, 7.0, 1.0, RGB("ff0c0c0d"))
+    if led:
+        ly = led_y if led_y is not None else (h - 4) / 2.0 + 1
+        if on:
+            K.circle(c, w / 2.0, ly, 11, K.with_alpha(RGB(C_ACCENT), 70))
+        K.circle(c, w / 2.0, ly, 6, RGB(C_ACCENT) if on else RGB("ff4a2d14"))
     return c.rows()
 
 
@@ -259,8 +268,9 @@ def render_images(out):
     put("toggle_off.png", 120, led_button(120, 62, False))
     for n in (2, 3, 4):
         w = seg_width(n)
-        put("seg%d_on.png" % n, w, led_button(w, 72, True, led_y=16))
-        put("seg%d_off.png" % n, w, led_button(w, 72, False, led_y=16))
+        put("segbody%d.png" % n, w, led_button(w, 72, False, led=False))
+        put("seg%d_on.png" % n, w, led_button(w, 72, True, led_y=16, body=False))
+        put("seg%d_off.png" % n, w, led_button(w, 72, False, led_y=16, body=False))
     put("help_off.png", 150, outline_box(150, 44, RGB(C_ACCENT), 2.0))
     put("help_on.png", 150, outline_box(150, 44, RGB(C_ACCENT), 4.0, K.with_alpha(RGB(C_ACCENT), 60)))
     put("target_off.png", 294, outline_box(294, 128, K.with_alpha(RGB("ffffffff"), 45), 2.0, K.with_alpha(RGB("ff000000"), 46)))
@@ -335,11 +345,22 @@ def slot_defs(imgs):
         E("chevron", "Image", fill("0", "chevron.png"), rect(252, CTRL_Y + 28, 24, 24))])
     d["pkRibbon"] = comp([G.action("Mouse Down", "Q-Link", "X", "")], [focus_child(),
         E("strip", "Image", fill("0", "ribbon.png"), rect(14, CTRL_Y, 272, 80)),
-        E("pad", "XYPad", obj(("version", 1), ("xPositionHandle", "X"), ("yPositionHandle", "Z"), ("image", "puck.png")), rect(14, CTRL_Y, 272, 80)),
-        E("xname", "Label", label("Text", 22, C_DIM, text="X"), rect(170, CTRL_Y + 2, 20, 32)),
+        E("xname", "Label", label("Text", 22, C_DIM, text="X", handle="Data"), rect(170, CTRL_Y + 2, 20, 32)),
         E("xval", "Label", label("Value", 26, C_LCD_TEXT, handle="X"), rect(190, CTRL_Y + 2, 44, 32)),
-        E("zname", "Label", label("Text", 22, C_DIM, text="Z"), rect(234, CTRL_Y + 2, 20, 32)),
-        E("zval", "Label", label("Value", 26, C_LCD_TEXT, handle="Z"), rect(252, CTRL_Y + 2, 34, 32))])
+        E("zname", "Label", label("Text", 22, C_DIM, text="Z", handle="Data"), rect(234, CTRL_Y + 2, 20, 32)),
+        E("zval", "Label", label("Value", 26, C_LCD_TEXT, handle="Z"), rect(252, CTRL_Y + 2, 34, 32)),
+        E("pad", "XYPad", obj(("version", 1), ("xPositionHandle", "X"), ("yPositionHandle", "Z"), ("image", "puck.png")), rect(14, CTRL_Y, 272, 80))])
+    # The help switch, its tap targets and CLOSE: buttons inside definitions bound to Data, which the page
+    # maps to the Help / Help Item parameters, as every working switch is built; a Button placed on the page
+    # itself did nothing on the device. Their text sits under the button (the images are see-through there).
+    d["pkHelp"] = comp([], [
+        E("text", "Label", label("Text", 24, C_ACCENT, "Bold", "horizontallyCentred verticallyCentred", text="? HELP", handle="Data"), rect(0, 0, 150, 44)),
+        E("button", "Button", button("help_on.png", "help_off.png", 1, 1), rect(0, 0, 150, 44))])
+    for k in range(1, 17):
+        d["pkTarget%d" % k] = comp([], [E("button", "Button", button("target_on.png", "target_off.png", k, 17), rect(0, 0, 294, 128))])
+    d["pkClose"] = comp([], [
+        E("text", "Label", label("Text", 24, C_ACCENT, "Bold", "horizontallyCentred verticallyCentred", text="X  CLOSE", handle="Data"), rect(0, 0, 150, 46)),
+        E("button", "Button", button("close.png", "close.png", 0, 17), rect(0, 0, 150, 46))])
     return d
 
 
@@ -485,8 +506,9 @@ def slot_def_name(c):
     return {"toggle": "pkToggle", "menu": "pkMenu", "bar": "pkBar", "ribbon": "pkRibbon"}[k]
 
 
-HELP_ON = "IndexedEnabling/1/2/Local/2/help"
-HSEL = "Local/17/hsel"
+# the HELP switch and the selected control are plugin parameters (Help, Help Item: None, 1-16): on the
+# device a page-local "Local/..." handle did not switch, as text bound to a missing handle did not draw
+HELP_ON = HSEL = HELP = None   # set by build() from params.json
 
 
 def tab_component(page):
@@ -499,8 +521,7 @@ def tab_component(page):
     x += 26
     kids.append(E("page", "Label", label("Text", 30, C_SILK, "SemiBold", text=page["name"]), rect(x, 2, text_width(page["name"], 30) + 8, 48)))
     right = 1264 - 150
-    kids.append(E("help", "Button", button("help_on.png", "help_off.png", 1, 1, "Local/2/help"), rect(right, 4, 150, 44), focus="No"))
-    kids.append(E("help text", "Label", label("Text", 24, C_ACCENT, "Bold", "horizontallyCentred verticallyCentred", text="? HELP"), rect(right, 4, 150, 44)))
+    kids.append(E("help", "pkHelp", obj(("version", 1), ("handleName", "Data")), rect(right, 4, 150, 44), focus="Yes", remap=[("Data", HELP)]))
     if len(page["subs"]) > 1:
         x = right - 14
         for s in reversed(page["subs"]):
@@ -527,31 +548,34 @@ def tab_component(page):
                      ("Z", "Parameter %d" % c["params"][1]["index"])]
         else:
             remap = [("Data", "Parameter %d" % c["params"][0]["index"])]
-        kids.append(E(c["name"], slot_def_name(c), obj(("version", 1), ("handleName", "Data")), rect(sx, sy, SLOT_W, ROW_H),
-                      focus="Yes", invalid="Hide", remap=remap, inv=inv))
+        # text first, the control (and its buttons) above it: text on top of a button can take its touches
         kids.append(E(c["name"] + " label", "Label", label("Text", 30, C_SILK, "SemiBold", text=c["label"], case="Upper Case"),
                       rect(sx + 14, sy + LABEL_Y, 272, LABEL_H), invalid="Hide", inv=inv))
         if c["kind"] == "seg":
-            w = seg_width(len(c["choices"]))
+            n = len(c["choices"])
+            w = seg_width(n)
             for k, cap in enumerate(c["captions"]):
+                bx = sx + 14 + k * (w + 6)
+                kids.append(E("%s body %d" % (c["name"], k), "Image", fill("0", "segbody%d.png" % n), rect(bx, sy + CTRL_Y + 4, w, 72), invalid="Hide", inv=inv))
                 kids.append(E("%s cap %d" % (c["name"], k), "Label", label("Text", 26, C_SILK, "SemiBold", "horizontallyCentred verticallyCentred", text=cap),
-                              rect(sx + 14 + k * (w + 6), sy + CTRL_Y + 4 + 30, w, 40), invalid="Hide", inv=inv))
+                              rect(bx, sy + CTRL_Y + 4 + 30, w, 40), invalid="Hide", inv=inv))
+        kids.append(E(c["name"], slot_def_name(c), obj(("version", 1), ("handleName", "Data")), rect(sx, sy, SLOT_W, ROW_H),
+                      focus="Yes", invalid="Hide", remap=remap, inv=inv))
     # help: tap targets, then the two panel frames, then each control's text
     for i, c in enumerate(page["controls"]):
         if c is None:
             continue
         r, col = divmod(i, 4)
-        kids.append(E("target %d" % i, "Button", button("target_on.png", "target_off.png", i + 1, 17, HSEL),
-                      rect(SLOT_X[col] + 3, ROW_Y[r] + 3, 294, 128), invalid="Hide", inv=[HELP_ON]))
+        kids.append(E("target %d" % i, "pkTarget%d" % (i + 1), obj(("version", 1), ("handleName", "Data")),
+                      rect(SLOT_X[col] + 3, ROW_Y[r] + 3, 294, 128), focus="Yes", invalid="Hide", remap=[("Data", HSEL)], inv=[HELP_ON]))
     for top, lo_k, hi_k in ((ROW_Y[2], 1, 8), (ROW_Y[0], 9, 16)):
         inv = [HELP_ON, "RangedEnabling/%d/%d/17/%s" % (lo_k, hi_k, HSEL)]
         kids.append(E("panel edge %d" % top, "Image", fill(C_ACCENT), rect(16, top, 1248, 276), invalid="Hide", inv=inv))
         kids.append(E("panel %d" % top, "Image", fill(C_PANEL), rect(18, top + 2, 1244, 272), invalid="Hide", inv=inv))
         kids.append(E("panel hint %d" % top, "Label", label("Text", 22, C_DIM, "Regular", "right verticallyCentred",
                       text="Tap another control, or close this to reach the ones underneath"), rect(500, top + 14, 560, 46), invalid="Hide", inv=inv))
-        kids.append(E("close %d" % top, "Button", button("close.png", "close.png", 0, 17, HSEL), rect(1090, top + 14, 150, 46), invalid="Hide", inv=inv))
-        kids.append(E("close text %d" % top, "Label", label("Text", 24, C_ACCENT, "Bold", "horizontallyCentred verticallyCentred", text="X  CLOSE"),
-                      rect(1090, top + 14, 150, 46), invalid="Hide", inv=inv))
+        kids.append(E("close %d" % top, "pkClose", obj(("version", 1), ("handleName", "Data")), rect(1090, top + 14, 150, 46),
+                      focus="Yes", invalid="Hide", remap=[("Data", HSEL)], inv=inv))
     for i, c in enumerate(page["controls"]):
         if c is None:
             continue
@@ -577,6 +601,11 @@ def build(params_path, out):
     by_name = {}
     for p in params:
         by_name.setdefault(p["name"], p)
+    global HELP_ON, HSEL, HELP
+    HELP = "Parameter %d" % by_name["Help"]["index"]
+    HSEL = "Parameter %d" % by_name["Help Item"]["index"]
+    assert len(by_name["Help Item"]["choices"]) == 17, by_name["Help Item"]
+    HELP_ON = "IndexedEnabling/1/2/%s" % HELP
     base = load_base_pages()
     pages = build_pages(base, by_name)
     out.mkdir(parents=True, exist_ok=True)
@@ -597,6 +626,8 @@ def build(params_path, out):
                 referenced[p["index"]] = p
             if c["vis"]:
                 referenced[c["vis"][0]["index"]] = c["vis"][0]
+    for n in ("Help", "Help Item"):
+        referenced[by_name[n]["index"]] = by_name[n]
     repl = [obj(("key", "Parameter %d" % i), ("value", list(p["choices"] if p["kind"] == "choice" else (p.get("choices") or ["Off", "On"]))))
             for i, p in sorted(referenced.items()) if p["kind"] in ("choice", "bool")]
 

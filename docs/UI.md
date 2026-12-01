@@ -75,9 +75,11 @@ as 46. To confirm on the device.
 
 ## Help
 
-HELP in each page header switches a page-local value (`Local/2/help`). While it is on, every control is covered by a
-tap target (`Local/17/hsel`, button ids 1-16); the selected control's label, description and range show in a panel
-over the half of the page it is not in, so its Q-Link still turns it. CLOSE sets `hsel` to 0. All text, no images.
+HELP in each page header switches the plugin parameter Help (737). While it is on, every control is covered by a
+tap target that sets Help Item (738: None, 1-16 = the page's slots); the selected control's label, description and
+range show in a panel over the half of the page it is not in, so its Q-Link still turns it. CLOSE sets Help Item to
+None. Both are parameters because the MPC switches and draws only what is bound to one (a page-local `Local/...`
+handle did nothing on the device); they do not touch the sound. Help stays on across pages. All text, no images.
 Controls without a description yet show "Description to come" (the oscillator-model pages, LFO Mode, Sub Source,
 Trigger, Trig Vel, Trig Above).
 
@@ -93,6 +95,14 @@ Trigger, Trig Vel, Trig Above).
 
 About 11.8 MB decoded in all (the 0.1.1 skin: 12.9 MB), the same for 1 page or 32. Panel, plates and readout windows are fill colours.
 
+## Found on the device
+
+| Finding | Evidence |
+|---|---|
+| A label draws only while its handle exists, fixed text (`type: Text`) included: text bound to `Invalid`, or to `Data` on a page (a page has no Data), stays blank. Page-level text binds to `Parameter 0`; text inside a control definition to `Data` | MPC Live III, MPC OS 3.10.1, 2026-12-01: of six test labels on PLAY > PERF only the one bound to `Parameter 0` and a Name label bound to it drew; `Invalid` and `Data` (with Show or Hide) did not. The SDK's `gen_ui.py` binds switch captions to `Data` on the page, so they are blank too |
+| A Button bound to a page-local `Local/2/...` handle does nothing (the documented UI-only toggle); bound to a plugin parameter it switches. The help switch therefore uses the parameters Help and Help Item | same device, 2026-12-01: HELP bound to `Local/2/help` had no effect |
+| The header's page names cannot switch pages: no action handler changes the tab (only Q-Link, Show Overlay, Toggle Switch, Focus Lost exist); the MPC's own keys below the screen do | SDK reference 4.2; on the device only the bottom keys switch |
+
 ## Not yet confirmed on the device
 
 | Item | Why |
@@ -100,5 +110,5 @@ About 11.8 MB decoded in all (the 0.1.1 skin: 12.9 MB), the same for 1 page or 3
 | Sub-pages under a function key | `fnKeySubIndex` is documented; how the key shows them is not |
 | Text heights | the line-height reading of the font height (above) |
 | Ribbon | the XYPad widget is marked "less tested" in the SDK reference |
-| Help switch | page-local handles and visibility by `IndexedEnabling` / `RangedEnabling` on them are documented; two invalidating handles on one entry are assumed to mean "both" |
+| Help switch | visibility by `IndexedEnabling` / `RangedEnabling` on the Help parameters; two invalidating handles on one entry are assumed to mean "both" |
 | TUI.json size | 2.3 MB (most of it the help text), against about 0.4 MB for the ui.json skin |

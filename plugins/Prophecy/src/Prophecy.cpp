@@ -196,7 +196,10 @@ public:
 	// (X position, Z pressure); each sends what the program's Controller Assignment gives it
 	static constexpr int kWheel1 = kVoices + 1, kWheel2 = kWheel1 + 1, kWheel3 = kWheel2 + 1;
 	static constexpr int kRibbonX = kWheel3 + 1, kRibbonZ = kRibbonX + 1;
-	static constexpr int kNumParams = kRibbonZ + 1;
+	// the skin's HELP switch and the control whose help shows (0 none, 1-16 the page's slots): the MPC skin
+	// draws and switches only what is bound to a parameter, so these UI-only values are parameters; no sound
+	static constexpr int kHelp = kRibbonZ + 1, kHelpItem = kHelp + 1;
+	static constexpr int kNumParams = kHelpItem + 1;
 
 	static mpc::PluginInfo makeInfo()
 	{
@@ -341,6 +344,17 @@ public:
 			addParam(mpc::intParam("wheel3", "Wheel 3", -64, 63, 0));
 			addParam(mpc::intParam("ribbon_x", "Ribbon X", 0, 127, 0));
 			addParam(mpc::intParam("ribbon_z", "Ribbon Z", 0, 127, 0));
+			{
+				mpc::Param h = mpc::boolParam("help", "Help", false);
+				h.automatable = true;   // (see Engine Load)
+				addParam(h);
+				std::vector<std::string> items = { "None" };
+				for (int k = 1; k <= 16; k++)
+					items.push_back(std::to_string(k));
+				mpc::Param hi = mpc::choiceParam("help_item", "Help Item", items, 0);
+				hi.automatable = true;
+				addParam(hi);
+			}
 		}
 #ifdef __linux__
 		// the device's processor, for tuning the build (Content/device_info.txt, written at load)
