@@ -4,6 +4,7 @@
 Usage: py tools/stage_mpc.py [--data out/win/data] [--no-build] [--arm64-cpu cortex_a76] [--opt 3] [build.py args...]
 
 Creates out/mpc/Prophecy/ (gitignored):
+  skins/                                from plugins/Prophecy/skins/ (tools/gen_prophecy_skin.py), copied as is by build.py
   plugin.json, ui.json, README.md      from plugins/Prophecy/
   src/*                                 plugin source + engine + vendored TMS57002 core + shim +
                                         generated H8 control code (generated/h8ctl/h8_gen.cpp) +
@@ -65,6 +66,9 @@ def main() -> int:
         p = REPO / "plugins" / "Prophecy" / name
         if p.exists():
             shutil.copy2(p, STAGE / name)
+    skins = REPO / "plugins" / "Prophecy" / "skins"   # the generated skin (tools/gen_prophecy_skin.py): build.py copies it as is
+    if (skins / "TUI.json").exists():
+        shutil.copytree(skins, STAGE / "skins")
     for rel in SOURCES + OPTIONAL:
         p = REPO / rel
         if not p.exists():
