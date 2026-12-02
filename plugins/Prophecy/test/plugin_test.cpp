@@ -4,8 +4,8 @@
 // the arpeggiator latches, the Performance Editor knobs edit and restore, NRPN switches work, the
 // wheels sound like their MIDI messages, the MODEL pages edit, a project saved with a MODEL page
 // edit, a wheel position or by 0.1.x restores, MIDI CC 102-119 turn the skin pages' controls (absolute
-// or relative), PLAY > FOLLOW follows them, and the own MIDI port (its Windows stand-in) works grid B and
-// sends values back.
+// or relative), PLAY > FOLLOW follows them, the own MIDI port (its Windows stand-in) works grid B and
+// sends values back, and SysEx from the track reaches MIDI In and the MIDI log.
 // Usage: plugin_test <path to the native plugin library>
 #include "mpc_vst2_abi.h"
 
@@ -903,6 +903,66 @@ int main(int argc, char **argv)
 			state = int(a.disp(effVendorSpecific, kState));
 		}
 		check(state == 0, "MIDI Port Off closes the port");
+	}
+	{
+		// SysEx from the track (the SDK framework drops it; the plugin's dispatcher takes it first): shown in
+		// MIDI In 1 and written whole to the MIDI log, Content/midi_log.txt of the staged project (run from
+		// build/native: the plugin's folder is the one with plugin.json, two levels up)
+		Instance a(entry);
+		a.disp(effSetProgram, 0, 0);
+		a.run(0.3);
+		const int log = a.param("MIDI Log"), in1 = a.param("MIDI In 1");
+		a.e->setParameter(a.e, log, 1.0f);
+		a.run(0.05);
+		const char *path = "../../Content/midi_log.txt";
+		long start = 0;
+		if (std::FILE *f = std::fopen(path, "rb"))
+		{
+			std::fseek(f, 0, SEEK_END);
+			start = std::ftell(f);
+			std::fclose(f);
+		}
+		auto sysex = [&](const std::vector<unsigned char> &bytes) {
+			VstMidiSysexEvent s = {};
+			s.type = kVstSysExType;
+			s.byteSize = sizeof s;
+			s.dumpBytes = VstInt32(bytes.size());
+			s.sysexDump = (char *)bytes.data();
+			VstEvents ev = {};
+			ev.numEvents = 1;
+			ev.events[0] = reinterpret_cast<VstEvent *>(&s);
+			a.disp(effProcessEvents, 0, 0, &ev);
+			a.run(128 / 44100.0);
+		};
+		sysex({ 0xF0, 0x7D, 0x01, 0x02, 0x03, 0x04, 0xF7 });
+		const std::string shown = a.display(in1);
+		std::vector<unsigned char> big(600, 0x11);
+		big.front() = 0xF0, big[1] = 0x7D, big.back() = 0xF7;
+		sysex(big);
+		a.midi(0xB0, 7, 100);   // a short message after them
+		a.run(0.05);
+		std::this_thread::sleep_for(std::chrono::milliseconds(500));   // the log thread writes every 200 ms
+		std::string text;
+		if (std::FILE *f = std::fopen(path, "rb"))
+		{
+			std::fseek(f, start, SEEK_SET);
+			char b[4096];
+			size_t n;
+			while ((n = std::fread(b, 1, sizeof b, f)) > 0)
+				text.append(b, n);
+			std::fclose(f);
+		}
+		const size_t small = text.find(" F0 7D 01 02 03 04 F7"), large = text.find(" F0 7D 11 11"), cut = text.find(" ... (600 bytes)");
+		const size_t cc = text.find(" B0 07 64");
+		size_t kept = 0;
+		if (large != std::string::npos && cut != std::string::npos && cut > large)
+			for (size_t i = large; i < cut; i += 3)
+				kept++;
+		std::printf("     SysEx F0 7D 01 02 03 04 F7: MIDI In 1 \"%s\"; log: short %s, 600-byte %s (%zu bytes kept), CC after it %s\n", shown.c_str(),
+		            small != std::string::npos ? "yes" : "no", cut != std::string::npos ? "yes" : "no", kept, cc != std::string::npos ? "yes" : "no");
+		check(shown == "F0 7D 01 ..", "SysEx from the track reaches the plugin and shows in MIDI In 1");
+		check(small != std::string::npos && kept == 512 && cc != std::string::npos && cc > cut,
+		      "the MIDI log writes SysEx whole (a long one: 512 bytes and its length) and the messages after it");
 	}
 	std::printf("%s (%d failures)\n", fails ? "FAIL" : "PASS", fails);
 	return fails ? 1 : 0;

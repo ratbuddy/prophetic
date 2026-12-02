@@ -137,6 +137,16 @@ Not yet tried on an MPC: whether a controller's grid B reaches "Prophetic MIDI I
 "Prophetic MIDI In", channel 2) and whether the LED rings get "Prophetic MIDI Out" (a MIDI track with that input and
 the controller as output). Keep the Prophetic track's MIDI input on the controller's grid A, not All.
 
+### SysEx from the track
+
+The host passes SysEx to instruments as its own event type (SDK `docs/host-contract.md`), and the SDK framework keeps
+only short messages, so Prophetic's dispatcher wrapper takes SysEx first (`receive_sysex`: copied into one of 8
+slots of up to 512 bytes, no allocation; the audio thread reads them at the start of the block). Nothing acts on it
+yet: MIDI In 1 shows its first bytes (`F0 7D 01 ..`) and MIDI Log writes it whole on one line (a longer message: its
+first 512 bytes, then `... (n bytes)`). It is the probe for a one-cable controller protocol (a custom BCR32 firmware
+sending grid B as SysEx through the track instead of the own port): with MIDI Log on, a controller's SysEx should
+appear in `Content/midi_log.txt`. Not yet tried on the device.
+
 ### PLAY > FOLLOW (plugin parameters 775-807)
 
 The MPC switches pages only with its own keys (no plugin call or skin action changes the page), so instead of
@@ -155,7 +165,9 @@ on MODEL > OSC1 with Brass, control 1 reads "INSTRUMENT" and turns the instrumen
 The port (on Windows a stand-in with the same thread and logic): In+Out opens and sends 16 values on each channel;
 channel 2 CC 103 127 sets F1 Cutoff (grid B on FILTER1) to 99, FOLLOW shows FILTER1, and 127 goes back on channel
 2; that value coming into the track is ignored, a real turn (40) is not; the port's CC 118 sets grid A's page on
-channel 1 and grid B's on channel 2; Off closes the port. Not yet tried on the device.
+channel 1 and grid B's on channel 2; Off closes the port. SysEx F0 7D 01 02 03 04 F7 shows in MIDI In 1 as
+`F0 7D 01 ..` and in the log whole; a 600-byte one is logged as 512 bytes and `... (600 bytes)`, and a CC after it
+follows. Not yet tried on the device.
 
 ## Readability
 

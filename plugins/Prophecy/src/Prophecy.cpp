@@ -37,6 +37,8 @@
 // cannot route, kept from the engine. That is grid A (Grid A Page); MIDI Port opens Prophetic's own ALSA
 // MIDI port (port_loop), whose channel 2 is grid B (Grid B Page) and which with In+Out sends both grids'
 // values back. PLAY > FOLLOW shows the page of the last control turned (Follow Page, Follow Ctrl / Name).
+// SysEx from the track is taken before the SDK framework drops it, shown in MIDI In and logged; nothing
+// acts on it yet.
 //
 // Content/ (generated locally from the user's own ROM, never distributed): ic22.bin, ic12.bin,
 // state.bin, ram.bin (programs/NNN.uart + NNN.name only without ic12.bin). Without it the plugin
@@ -707,6 +709,7 @@ public:
 			if (n == 1) std::snprintf(b, sizeof b, "%02X", unsigned(m & 0xff));
 			else if (n == 2) std::snprintf(b, sizeof b, "%02X %02X", unsigned(m & 0xff), unsigned((m >> 8) & 0xff));
 			else if (n == 3) std::snprintf(b, sizeof b, "%02X %02X %02X", unsigned(m & 0xff), unsigned((m >> 8) & 0xff), unsigned((m >> 16) & 0xff));
+			else if (n == 4) std::snprintf(b, sizeof b, "%02X %02X %02X ..", unsigned(m & 0xff), unsigned((m >> 8) & 0xff), unsigned((m >> 16) & 0xff));   // SysEx
 			out = b;
 			return true;
 		}
@@ -875,6 +878,7 @@ public:
 			resync_voices(first_added);
 		update_arp();
 		port_messages();
+		sysex_messages();
 		for (int e = 0; e < ctx.numMidiEvents; ++e)
 			handle(ctx.midi[e]);
 		{
@@ -1810,6 +1814,47 @@ private:
 		log_ppq_ = ppq;
 	}
 
+	// SysEx from the track (the host passes it as its own event type, which the SDK framework drops; the
+	// dispatcher wrapper hands it here): shown in MIDI In 1-3 as its first bytes and written whole to the
+	// MIDI log. Nothing acts on it yet: this is how to see whether a controller's SysEx reaches the plugin.
+	void sysex_messages()
+	{
+		std::uint32_t t = sysex_tail_.load(std::memory_order_relaxed);
+		const std::uint32_t h = sysex_head_.load(std::memory_order_acquire);
+		for (; t != h; t++)
+		{
+			const Sysex &s = sysex_[t & (kSysexSlots - 1)];
+			const std::uint32_t kept = std::min<std::uint32_t>(s.len, kSysexKeep);
+			auto byte = [&](std::uint32_t i) { return i < kept ? std::uint32_t(s.data[i]) : 0u; };
+			if (log_on_.load(std::memory_order_relaxed))   // chunks of up to 3 bytes: 0x2n starts the line, 0x3n goes on
+			{
+				std::uint32_t lh = log_head_.load(std::memory_order_relaxed);
+				for (std::uint32_t i = 0; i < kept; i += 3)
+				{
+					const std::uint32_t n = std::min<std::uint32_t>(3, kept - i);
+					log_msg_[lh & (kLogRing - 1)] = byte(i) | byte(i + 1) << 8 | byte(i + 2) << 16 | ((i == 0 ? 0x20u : 0x30u) | n) << 24;
+					log_frame_[lh & (kLogRing - 1)] = std::uint32_t(frames_ + s.offset);
+					lh++;
+				}
+				if (s.len > kept)   // the rest is not kept: the full length
+				{
+					log_msg_[lh & (kLogRing - 1)] = (s.len & 0xffffff) | 0x40u << 24;
+					log_frame_[lh & (kLogRing - 1)] = std::uint32_t(frames_ + s.offset);
+					lh++;
+				}
+				log_head_.store(lh, std::memory_order_release);   // the whole message at once
+			}
+			const std::uint32_t m = byte(0) | byte(1) << 8 | byte(2) << 16 | 4u << 24;   // size 4: SysEx, "F0 xx xx .."
+			for (int k = 2; k > 0; k--)
+				midi_log_[size_t(k)].store(midi_log_[size_t(k - 1)].load(std::memory_order_relaxed), std::memory_order_relaxed);
+			midi_log_[0].store(m, std::memory_order_relaxed);
+			midi_count_ = (midi_count_ + 1) % 1000;
+			for (int k = 0; k < 3; k++)
+				set(kMidiIn1 + k, float((midi_count_ + k) % 1000));
+		}
+		sysex_tail_.store(t, std::memory_order_release);
+	}
+
 	void log_midi(const mpc::MidiEvent &ev)
 	{
 		if (ev.data[0] >= 0xf8)   // clock, active sensing...: not shown
@@ -1855,18 +1900,32 @@ private:
 				             pub_asleep_.load(), pub_cpu_.load());
 			if (h - tail > kLogRing)
 				tail = h - kLogRing;   // overrun: keep the newest
+			bool line = false;   // a line is open (a SysEx message goes on over several entries)
 			for (; tail != h; tail++)
 			{
 				const std::uint32_t m = log_msg_[tail & (kLogRing - 1)];
-				const int n = int(m >> 24);
-				if (f)
+				const unsigned n = m >> 24, kind = n & 0xf0, count = n & 0x0f;
+				if (!f)
+					continue;
+				if (kind == 0x30 || kind == 0x40)   // SysEx: its next bytes, or the length of what was not kept
 				{
-					std::fprintf(f, "%10.4f %02X", log_frame_[tail & (kLogRing - 1)] / log_rate_.load(), unsigned(m & 0xff));
-					if (n > 1) std::fprintf(f, " %02X", unsigned((m >> 8) & 0xff));
-					if (n > 2) std::fprintf(f, " %02X", unsigned((m >> 16) & 0xff));
-					std::fprintf(f, "\n");
+					if (kind == 0x40)
+						std::fprintf(f, " ... (%u bytes)", unsigned(m & 0xffffff));
+					else
+						for (unsigned i = 0; i < count; i++)
+							std::fprintf(f, " %02X", unsigned((m >> (8 * i)) & 0xff));
+					continue;
 				}
+				if (line)
+					std::fprintf(f, "\n");
+				std::fprintf(f, "%10.4f", log_frame_[tail & (kLogRing - 1)] / log_rate_.load());
+				const unsigned bytes = kind == 0x20 ? count : (n < 1 ? 1 : (n > 3 ? 3 : n));
+				for (unsigned i = 0; i < bytes; i++)
+					std::fprintf(f, " %02X", unsigned((m >> (8 * i)) & 0xff));
+				line = true;
 			}
+			if (f && line)
+				std::fprintf(f, "\n");
 			if (f)
 				std::fflush(f);
 		}
@@ -2021,6 +2080,16 @@ private:
 	std::array<std::atomic<std::uint32_t>, 64> echo_{};
 	std::uint32_t echo_next_ = 0;
 	std::atomic<int> port_state_{ 0 };
+	// SysEx from the track (receive_sysex -> the audio thread's sysex_messages): a single-producer ring of
+	// messages, each kept up to kSysexKeep bytes with its full length
+	static constexpr std::uint32_t kSysexSlots = 8, kSysexKeep = 512;
+	struct Sysex
+	{
+		std::uint32_t offset = 0, len = 0;
+		std::uint8_t data[kSysexKeep] = {};
+	};
+	std::array<Sysex, kSysexSlots> sysex_{};
+	std::atomic<std::uint32_t> sysex_head_{ 0 }, sysex_tail_{ 0 };
 	float follow_written_[16] = {};   // Follow Ctrl values as last set from their parameters
 	int follow_page_seen_ = -1;       // the page the Follow Ctrl helpers show
 #if defined(_WIN32)
@@ -2036,6 +2105,22 @@ public:
 			log_thread_.join();
 		if (port_thread_.joinable())
 			port_thread_.join();
+	}
+
+	// a SysEx event the host passed with the block's MIDI (the dispatcher wrapper, before the SDK framework,
+	// which keeps only short messages); no allocation: copied into a free slot, or dropped when all are full
+	void receive_sysex(const VstMidiSysexEvent &e)
+	{
+		if (e.sysexDump == nullptr || e.dumpBytes <= 0)
+			return;
+		const std::uint32_t h = sysex_head_.load(std::memory_order_relaxed);
+		if (h - sysex_tail_.load(std::memory_order_acquire) >= kSysexSlots)
+			return;
+		Sysex &s = sysex_[h & (kSysexSlots - 1)];
+		s.len = std::uint32_t(e.dumpBytes);
+		s.offset = std::uint32_t(e.deltaFrames < 0 ? 0 : e.deltaFrames);
+		std::memcpy(s.data, e.sysexDump, std::min<std::uint32_t>(s.len, kSysexKeep));
+		sysex_head_.store(h + 1, std::memory_order_release);
 	}
 
 #if defined(_WIN32)
@@ -2076,6 +2161,14 @@ VstIntPtr prophecy_dispatcher(AEffect *e, VstInt32 op, VstInt32 index, VstIntPtr
 {
 	if (op == effCanDo && ptr != nullptr && std::strcmp(static_cast<const char *>(ptr), "MPE") == 0)
 		return 1;
+	if (op == effProcessEvents && ptr != nullptr && e != nullptr && e->object != nullptr)   // SysEx: the SDK drops it
+	{
+		const VstEvents *ev = static_cast<const VstEvents *>(ptr);
+		auto *p = static_cast<Prophecy *>(static_cast<mpc::Plugin *>(e->object));
+		for (VstInt32 i = 0; i < ev->numEvents; i++)
+			if (ev->events[i] != nullptr && ev->events[i]->type == kVstSysExType)
+				p->receive_sysex(*reinterpret_cast<const VstMidiSysexEvent *>(ev->events[i]));
+	}
 #if defined(_WIN32)
 	if (op == effVendorSpecific && e != nullptr && e->object != nullptr &&
 	    (index == kTestPortIn || index == kTestPortOut || index == kTestPortState))
