@@ -2,8 +2,8 @@
 // parameter edits change the sound, a saved project restores its edits, a preset change clears
 // edits but keeps Volume, OSC Set loads the oscillator-model defaults and the model displays follow,
 // the arpeggiator latches, the Performance Editor knobs edit and restore, NRPN switches work, the
-// wheels sound like their MIDI messages, the MODEL pages edit, and a project saved with a MODEL page
-// edit, a wheel position or by 0.1.x restores.
+// wheels sound like their MIDI messages, the MODEL pages edit, a project saved with a MODEL page
+// edit, a wheel position or by 0.1.x restores, and MIDI CC 102-118 turn the skin pages' controls.
 // Usage: plugin_test <path to the native plugin library>
 #include "mpc_vst2_abi.h"
 
@@ -663,6 +663,92 @@ int main(int argc, char **argv)
 			          c.display(w2) == "0" && c.display(help) == a.display(help),
 			      "a 0.1.x project restores its edits, the MODEL page shows them, the new parameters start at their defaults");
 		}
+	}
+	{
+		// MIDI CC 118 picks a skin page, CC 102-117 turn its 16 controls (page_slots.inc): the values and the sound
+		// of the same edit on the screen. A CC edit reaches the engine one block after a host edit (MIDI is read
+		// after the block's edits are sent), so the screen edit below is made one block later.
+		auto capture = [](Instance &v, double seconds) {
+			std::vector<float> o;
+			float *out[2] = { v.l.data(), v.r.data() };
+			for (int k = int(seconds * 44100 / 128); k > 0; k--)
+			{
+				v.e->processReplacing(v.e, nullptr, out, 128);
+				o.insert(o.end(), v.l.begin(), v.l.end());
+				o.insert(o.end(), v.r.begin(), v.r.end());
+			}
+			return o;
+		};
+		struct Case { int program, page, slot, value; const char *helper, *param; float norm; const char *what; };
+		const Case cases[] = {
+			{ 0, 11, 1, 127, nullptr, "F1 Cutoff", 1.0f, "FILTER1 control 2 (CC 103) at 127 sounds the same as F1 Cutoff turned to the end" },
+			{ 60, 7, 0, 127, "Model1 Ctrl 1", "O1B Instr", 1.0f, "MODEL > OSC1 control 1 (CC 102) at 127 edits the Brass instrument like the page's knob" },
+		};
+		for (const Case &c : cases)
+		{
+			Instance p(entry), m(entry), still(entry);
+			for (Instance *v : { &p, &m, &still })
+			{
+				v->disp(effSetProgram, 0, c.program);
+				v->run(0.5);
+				if (c.helper)
+				{
+					v->e->setParameter(v->e, v->param("OSC Set"), 9 / 11.0f);   // 10 Brass
+					v->run(0.3);
+				}
+				v->midi(0x90, 60, 100);
+				v->run(0.3);
+			}
+			p.midi(0xB0, 118, c.page);
+			p.midi(0xB0, 102 + c.slot, c.value);
+			const auto first = capture(p, 128 / 44100.0), mfirst = capture(m, 128 / 44100.0);
+			capture(still, 128 / 44100.0);
+			m.e->setParameter(m.e, m.param(c.helper ? c.helper : c.param), c.norm);
+			const auto op = capture(p, 1.0), om = capture(m, 1.0), os = capture(still, 1.0);
+			double diff = 0, moved = 0, peak = 0;
+			for (size_t i = 0; i < op.size(); i++)
+			{
+				diff = std::max(diff, double(std::fabs(op[i] - om[i])));
+				moved = std::max(moved, double(std::fabs(op[i] - os[i])));
+				peak = std::max(peak, double(std::fabs(om[i])));
+			}
+			const int t = p.param(c.param);
+			std::printf("     CC 118 %d, CC %d %d: %s %s (screen: %s); largest difference %.3g from the screen edit, %.3g from none (peak %.3f)\n",
+			            c.page, 102 + c.slot, c.value, c.param, p.display(t).c_str(), m.display(t).c_str(), diff, moved, peak);
+			check(first == mfirst && p.display(t) == m.display(t) && peak > 1e-3 && op == om && moved > 1e-3, c.what);
+		}
+		Instance a(entry);
+		a.disp(effSetProgram, 0, 0);
+		a.run(0.3);
+		const int tr = a.param("Transpose");
+		std::string shown[3];
+		const int vals[3] = { 0, 64, 127 };
+		a.midi(0xB0, 118, 0);   // PLAY > PERF: control 7 is Transpose (-12..+12)
+		for (int k = 0; k < 3; k++)
+		{
+			a.midi(0xB0, 108, vals[k]);
+			a.run(0.05);
+			shown[k] = a.display(tr);
+		}
+		std::printf("     PERF control 7 (CC 108) at 0, 64, 127: Transpose %s, %s, %s\n", shown[0].c_str(), shown[1].c_str(), shown[2].c_str());
+		check(shown[0] == "-12" && shown[1] == "+0" && shown[2] == "+12", "a range around 0 has 0 at CC value 64");
+		std::vector<float> before(size_t(a.e->numParams));
+		for (int i = 0; i < a.e->numParams; i++)
+			before[size_t(i)] = a.e->getParameter(a.e, i);
+		a.midi(0xB0, 118, 19);   // EG/LFO > LFO1: control 12 is empty
+		a.midi(0xB0, 113, 127);
+		a.run(0.05);
+		std::string changed;   // Engine Load and MIDI In 1-3 are readouts: they move by themselves
+		const int load = a.param("Engine Load"), in1 = a.param("MIDI In 1");
+		for (int i = 0; i < a.e->numParams; i++)
+			if (i != load && (i < in1 || i > in1 + 2) && a.e->getParameter(a.e, i) != before[size_t(i)])
+			{
+				char b[256] = {};
+				a.disp(effGetParamName, i, 0, b);
+				changed += std::string(" ") + b;
+			}
+		std::printf("     CC 118 19, CC 113 127 (LFO1 control 12, empty): parameters changed:%s\n", changed.empty() ? " none" : changed.c_str());
+		check(changed.empty(), "a CC for an empty slot changes no parameter");
 	}
 	std::printf("%s (%d failures)\n", fails ? "FAIL" : "PASS", fails);
 	return fails ? 1 : 0;

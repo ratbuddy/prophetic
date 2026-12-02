@@ -73,6 +73,41 @@ Each slot holds one variant per model (label, control, help), shown only while O
 choice-list parameter steps on a knob (the readout shows the name); a two-way one is a toggle. Automating a helper
 means "control k of whatever model is active".
 
+## MIDI control of the pages
+
+A hardware controller with 16 knobs or encoders can work the pages: MIDI CC 118 picks the page and CC 102-117 turn
+its 16 controls, row by row from the top left (CC 102-105 the top row, CC 114-117 the bottom row). The table is
+`plugins/Prophecy/src/page_slots.inc`, written by `tools/gen_prophecy_skin.py` with the skin, so it always matches the
+screen.
+
+| CC 118 | Page | CC 118 | Page | CC 118 | Page |
+|---|---|---|---|---|---|
+| 0 | PLAY > PERF | 9 | MIX > MIXER | 18 | EG/LFO > EG4 |
+| 1 | PLAY > DEFINE | 10 | MIX > SHAPE | 19 | EG/LFO > LFO1 |
+| 2 | PLAY > ARP/GLB | 11 | FILTER > FILTER1 | 20 | EG/LFO > LFO2 |
+| 3 | OSC > OSC | 12 | FILTER > FILTER2 | 21 | EG/LFO > LFO3 |
+| 4 | OSC > OSC KT | 13 | AMP > AMP | 22 | EG/LFO > LFO4 |
+| 5 | OSC > PITCH EG | 14 | AMP > AMP EG | 23 | FX > DIST/WAH |
+| 6 | OSC > VOICE | 15 | EG/LFO > EG1 | 24 | FX > CHO/DLY |
+| 7 | MODEL > OSC1 | 16 | EG/LFO > EG2 | 25 | FX > REV/EQ (also any value above 25) |
+| 8 | MODEL > OSC2 | 17 | EG/LFO > EG3 | | |
+
+| Rule | What happens |
+|---|---|
+| Value | 0..127 spans the control's range; a range around 0 (Transpose, intensities, Wheel 1 / 3) has 0 at 64; a choice list takes equal shares of 0..127; a switch is on from 64 |
+| MODEL > OSC1 / OSC2 | a control edits the parameter the slot's active model has there, as the page's knob does |
+| Ribbon | its slot turns Ribbon X (position); Z has no CC |
+| Empty slot | nothing happens |
+| Page | starts at 0 when the plugin loads and is not saved: the controller sends CC 118 when it changes page |
+| The Prophecy's own CCs | unchanged: the Prophecy routes only CC#0-95 (and CC19-23 turn the Perf Knobs), so no program hears CC 102-118, and they do not reach the engine |
+| Timing | the edit reaches the engine with the next block (128 samples, about 3 ms) |
+
+The MPC's screen shows the new values. Nothing goes back to the controller yet: the MPC discards a plugin's MIDI
+output (SDK `docs/host-contract.md`), so value feedback (LED rings, labels) needs the plugin's own MIDI port, untested.
+`plugin_test`: a CC edit on FILTER1 and on MODEL > OSC1 (Brass) gives the same value and, one block later, the same
+sound sample for sample as the screen edit; Transpose reads -12, +0, +12 at 0, 64, 127; a CC for an empty slot
+changes no parameter. Not yet tried on the device.
+
 ## Readability
 
 The Live III's screen is 6.9" (150 x 93 mm active area) at 1280 x 800: 0.117 mm per pixel (217 ppi). BSR/HFES 100

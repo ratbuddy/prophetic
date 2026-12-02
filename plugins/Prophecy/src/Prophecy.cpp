@@ -32,7 +32,8 @@
 // every edited value.
 // MIDI: notes, CC (as the V55 maps them; CC19-23 = Perf Knob 1-5), NRPN 00 01-00 09 (arpeggiator
 // pattern/on/octave/latch/key sync, PE1-4 on/off), pitch bend, channel aftertouch, bank select
-// (CC0 0 + CC32 1 = bank B) + program change.
+// (CC0 0 + CC32 1 = bank B) + program change. CC 102-117 turn the 16 controls of the skin page that
+// CC 118 picks (page_slots.inc; CCs the Prophecy cannot route, kept from the engine).
 //
 // Content/ (generated locally from the user's own ROM, never distributed): ic22.bin, ic12.bin,
 // state.bin, ram.bin (programs/NNN.uart + NNN.name only without ic12.bin). Without it the plugin
@@ -59,6 +60,7 @@
 #endif
 
 #include "model_slots.inc"   // kModelSlots: what Model1/Model2 Ctrl 1-16 edit per model (tools/gen_prophecy_skin.py)
+#include "page_slots.inc"    // kPageSlots: what each skin page's 16 controls edit, for MIDI CC 102-118 (same generator)
 
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
@@ -205,6 +207,8 @@ public:
 	// its slot's active model has at that position (kModelSlots) and shows its value; they follow OSC Set
 	static constexpr int kModelCtl1 = kHelpItem + 1;
 	static constexpr int kNumParams = kModelCtl1 + 32;
+	// MIDI control of the skin's pages: CC 102-117 turn the 16 controls of the page CC 118 picks (page_cc)
+	static constexpr int kCcFirst = 102, kCcPage = 118;
 
 	static mpc::PluginInfo makeInfo()
 	{
@@ -381,6 +385,19 @@ public:
 								std::fprintf(stderr, "KP Sim Prophetic: model_slots.inc names %s, which is no parameter\n", n);
 						}
 					}
+			for (int pg = 0; pg < kPageCount; pg++)
+				for (int k = 0; k < 16; k++)
+				{
+					page_param_[pg][k] = -1;
+					if (const char *n = kPageSlots[pg][k])
+					{
+						for (int i = 0; i < numParams() && page_param_[pg][k] < 0; i++)
+							if (param(i).name == n)
+								page_param_[pg][k] = i;
+						if (page_param_[pg][k] < 0)
+							std::fprintf(stderr, "KP Sim Prophetic: page_slots.inc names %s, which is no parameter\n", n);
+					}
+				}
 		}
 #ifdef __linux__
 		// the device's processor, for tuning the build (Content/device_info.txt, written at load)
@@ -848,6 +865,47 @@ private:
 		}
 		default: break;
 		}
+	}
+
+	// MIDI CC 102-117 turn the 16 controls of a skin page (row by row from the top left), CC 118 picks the
+	// page (0 = PLAY > PERF, in the skin's order: kPageNames). The Prophecy routes only CC#0-95, so no
+	// program hears these; they do not reach the engine. On MODEL > OSC1 / OSC2 a control edits the
+	// parameter the active model has there, as the page's helper does.
+	void page_cc(int cc, int v)
+	{
+		if (cc == kCcPage)
+		{
+			cc_page_ = std::min(v, kPageCount - 1);
+			return;
+		}
+		int i = page_param_[cc_page_][cc - kCcFirst];
+		if (i >= kModelCtl1 && i < kModelCtl1 + 32)
+		{
+			const int t = model_target((i - kModelCtl1) / 16, (i - kModelCtl1) % 16);
+			i = t < 0 ? -1 : kFirstProgParam + t;
+		}
+		if (i >= 0)
+			set(i, cc_plain(param(i), v));
+	}
+
+	// a CC value 0..127 across a parameter's range: a range around 0 has 0 at 64 (as a bipolar wheel),
+	// a choice list takes equal shares, a switch is on from 64
+	static float cc_plain(const mpc::Param &p, int v)
+	{
+		using K = mpc::Param::Kind;
+		if (p.kind == K::Bool)
+			return v >= 64 ? 1.0f : 0.0f;
+		if (p.kind == K::Choice)
+		{
+			const int n = int(p.choices.size());
+			return float(std::clamp(v * n / 128, 0, n > 0 ? n - 1 : 0));
+		}
+		float x;
+		if (p.min < 0.0f && p.max > 0.0f)
+			x = v >= 64 ? p.max * float(v - 64) / 63.0f : p.min * float(64 - v) / 64.0f;
+		else
+			x = p.min + (p.max - p.min) * float(v) / 127.0f;
+		return p.kind == K::Int ? std::round(x) : x;
 	}
 
 	void update_models()
@@ -1422,7 +1480,8 @@ private:
 		else if (ev.isController())
 		{
 			const int cc = ev.controller(), v = ev.controllerValue();
-			if (cc == 32) bank_ = v;   // 0 A, 1 B, 2.. the user programs (64 per bank)
+			if (cc >= kCcFirst && cc <= kCcPage) page_cc(cc, v);   // the skin's pages (not the Prophecy's)
+			else if (cc == 32) bank_ = v;   // 0 A, 1 B, 2.. the user programs (64 per bank)
 			else
 			{
 				if (cc == 1) mod_ = v;
@@ -1481,6 +1540,8 @@ private:
 	int applied_program_ = -1;   // program the engine has (edits are relative to it)
 	int host_program_ = -1;      // last host preset seen (MIDI program changes do not move it)
 	int bank_ = 0, mod_ = 0, transpose_ = 0;
+	int page_param_[kPageCount][16];   // kPageSlots as parameter indices (-1: empty)
+	int cc_page_ = 0;                  // the page CC 102-117 turn (CC 118); not saved: the controller sends it
 	int master_tune_ = -1000, dlyrev_ = -1, user_scale_[12] = { -1000, -1000, -1000, -1000, -1000, -1000,
 	                                                            -1000, -1000, -1000, -1000, -1000, -1000 };   // unsent
 	std::array<int, 128> user_scale2_ = make_unsent();
