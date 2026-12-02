@@ -76,9 +76,10 @@ means "control k of whatever model is active".
 ## MIDI control of the pages
 
 A hardware controller with 16 knobs or encoders can work the pages: MIDI CC 118 picks the page and CC 102-117 turn
-its 16 controls, row by row from the top left (CC 102-105 the top row, CC 114-117 the bottom row). The table is
-`plugins/Prophecy/src/page_slots.inc`, written by `tools/gen_prophecy_skin.py` with the skin, so it always matches the
-screen.
+its 16 controls, row by row from the top left (CC 102-105 the top row, CC 114-117 the bottom row). CC Mode (plugin
+parameter 771, on PLAY > DEFINE in place of MIDI In 2; also CC 119) says how the values are read: Absolute for knobs,
+Rel 64 or Rel 2s for endless encoders. The table is `plugins/Prophecy/src/page_slots.inc`, written by
+`tools/gen_prophecy_skin.py` with the skin, so it always matches the screen.
 
 | CC 118 | Page | CC 118 | Page | CC 118 | Page |
 |---|---|---|---|---|---|
@@ -94,19 +95,24 @@ screen.
 
 | Rule | What happens |
 |---|---|
-| Value | 0..127 spans the control's range; a range around 0 (Transpose, intensities, Wheel 1 / 3) has 0 at 64; a choice list takes equal shares of 0..127; a switch is on from 64 |
+| Absolute (CC Mode, the default) | 0..127 spans the control's range; a range around 0 (Transpose, intensities, Wheel 1 / 3) has 0 at 64; a choice list takes equal shares of 0..127; a switch is on from 64 |
+| Rel 64 (binary offset) | 64 + n is n steps up, 64 - n n steps down, from the parameter's own value: no jump after a page or program change. One step is one number or one choice-list entry (1/127 of the range for Volume and Master Tune); a switch turns on going up, off going down; the value stops at the ends |
+| Rel 2s (two's complement) | the same, with 1..63 up and 127..65 down (127 = one step down) |
+| CC 119 | sets CC Mode: 0 Absolute, 1 Rel 64, 2 Rel 2s; other values are ignored. CC Mode is saved with the project |
 | MODEL > OSC1 / OSC2 | a control edits the parameter the slot's active model has there, as the page's knob does |
 | Ribbon | its slot turns Ribbon X (position); Z has no CC |
 | Empty slot | nothing happens |
 | Page | starts at 0 when the plugin loads and is not saved: the controller sends CC 118 when it changes page |
-| The Prophecy's own CCs | unchanged: the Prophecy routes only CC#0-95 (and CC19-23 turn the Perf Knobs), so no program hears CC 102-118, and they do not reach the engine |
+| The Prophecy's own CCs | unchanged: the Prophecy routes only CC#0-95 (and CC19-23 turn the Perf Knobs), so no program hears CC 102-119, and they do not reach the engine |
 | Timing | the edit reaches the engine with the next block (128 samples, about 3 ms) |
 
 The MPC's screen shows the new values. Nothing goes back to the controller yet: the MPC discards a plugin's MIDI
 output (SDK `docs/host-contract.md`), so value feedback (LED rings, labels) needs the plugin's own MIDI port, untested.
 `plugin_test`: a CC edit on FILTER1 and on MODEL > OSC1 (Brass) gives the same value and, one block later, the same
 sound sample for sample as the screen edit; Transpose reads -12, +0, +12 at 0, 64, 127; a CC for an empty slot
-changes no parameter. Not yet tried on the device.
+changes no parameter; CC 119 sets CC Mode (64 leaves it); in Rel 64 F1 Cutoff goes 50, +3 -1 to 52, +6 to 58, in
+Rel 2s 127, 1, 1 to 59, and stops at 99; F1 Type steps one entry and back; a project keeps CC Mode. Not yet tried on
+the device.
 
 ## Readability
 

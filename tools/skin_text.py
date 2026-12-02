@@ -146,6 +146,7 @@ EXPLICIT = {
     "MIDI In 1": ("MIDI IN 1", "Display only: the latest MIDI message received."),
     "MIDI In 2": ("MIDI IN 2", "Display only: the MIDI message before that."),
     "MIDI Log": ("MIDI LOG", "On: every MIDI message received is written to midi_log.txt in the plugin's Content folder."),
+    "CC Mode": ("CC MODE", "How a controller's CC 102-117 turn the page controls (CC 118 picks the page). Absolute: 0-127 is the whole range. Rel 64: endless encoders, 65 one step up, 63 one step down. Rel 2s: 1 up, 127 down. CC 119 sets it: 0, 1, 2."),
     # PLAY > ARP/GLB
     "Arp On": ("ARP ON", "Turns the arpeggiator on."),
     "Arp Pattern": ("ARP PATTERN", "Up, Down, Alt1, Alt2, Random, or one of the five stored patterns."),

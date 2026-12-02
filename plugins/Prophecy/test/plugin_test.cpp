@@ -14,6 +14,7 @@
 #include <thread>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -749,6 +750,55 @@ int main(int argc, char **argv)
 			}
 		std::printf("     CC 118 19, CC 113 127 (LFO1 control 12, empty): parameters changed:%s\n", changed.empty() ? " none" : changed.c_str());
 		check(changed.empty(), "a CC for an empty slot changes no parameter");
+	}
+	{
+		// CC Mode (CC 119 0/1/2 or the parameter): relative encoders step from the parameter's own value
+		Instance a(entry);
+		a.disp(effSetProgram, 0, 0);
+		a.run(0.3);
+		auto cc = [&](int n, int v) { a.midi(0xB0, n, v); a.run(128 / 44100.0); };
+		const int mode = a.param("CC Mode"), cut = a.param("F1 Cutoff"), type = a.param("F1 Type");
+		auto num = [&](int i) { return std::atoi(a.display(i).c_str()); };
+		cc(118, 11);   // FILTER > FILTER1: control 1 F1 Type (CC 102), control 2 F1 Cutoff (CC 103)
+		cc(103, 64);   // Absolute (the default): half way
+		cc(102, 0);    // the first filter type
+		const std::string mode0 = a.display(mode), type0 = a.display(type);
+		const int c0 = num(cut);
+		cc(119, 1);    // Rel 64
+		const std::string mode1 = a.display(mode);
+		for (int v : { 65, 65, 65, 63 })
+			cc(103, v);
+		const int c1 = num(cut);
+		cc(103, 70);   // +6 at once (an encoder turned fast)
+		const int c2 = num(cut);
+		cc(102, 65);
+		const std::string type1 = a.display(type);
+		cc(102, 63);
+		const std::string type2 = a.display(type);
+		cc(119, 2);    // Rel 2s
+		const std::string mode2 = a.display(mode);
+		for (int v : { 127, 1, 1 })
+			cc(103, v);
+		const int c3 = num(cut);
+		cc(119, 64);   // not a mode: ignored
+		const std::string mode3 = a.display(mode);
+		cc(119, 0);
+		cc(103, 127);  // Absolute again: the end of the range
+		cc(119, 1);
+		cc(103, 69);   // +5 past the end
+		const int c4 = num(cut);
+		std::printf("     CC Mode %s -> %s -> %s (CC 119 64: %s); F1 Cutoff %d, +3-1 -> %d, +6 -> %d, Rel 2s -1+1+1 -> %d, end +5 -> %d; F1 Type %s, +1 %s, -1 %s\n",
+		            mode0.c_str(), mode1.c_str(), mode2.c_str(), mode3.c_str(), c0, c1, c2, c3, c4, type0.c_str(), type1.c_str(), type2.c_str());
+		check(mode0 == "Absolute" && mode1 == "Rel 64" && mode2 == "Rel 2s" && mode3 == "Rel 2s", "CC 119 sets CC Mode; other values leave it");
+		check(c1 == c0 + 2 && c2 == c1 + 6 && c3 == c2 + 1, "Rel 64 and Rel 2s step F1 Cutoff from its value, one number per step");
+		check(type1 != type0 && type2 == type0, "a relative step moves a choice list one entry");
+		check(c4 == 99, "a relative step stops at the end of the range");
+		cc(119, 2);
+		const auto saved = a.chunk();
+		Instance b(entry);
+		b.disp(effSetChunk, 0, VstIntPtr(saved.size()), (void *)saved.data());
+		b.run(0.3);
+		check(b.display(mode) == "Rel 2s", "a project keeps CC Mode");
 	}
 	std::printf("%s (%d failures)\n", fails ? "FAIL" : "PASS", fails);
 	return fails ? 1 : 0;

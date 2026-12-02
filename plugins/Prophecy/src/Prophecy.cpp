@@ -33,7 +33,8 @@
 // MIDI: notes, CC (as the V55 maps them; CC19-23 = Perf Knob 1-5), NRPN 00 01-00 09 (arpeggiator
 // pattern/on/octave/latch/key sync, PE1-4 on/off), pitch bend, channel aftertouch, bank select
 // (CC0 0 + CC32 1 = bank B) + program change. CC 102-117 turn the 16 controls of the skin page that
-// CC 118 picks (page_slots.inc; CCs the Prophecy cannot route, kept from the engine).
+// CC 118 picks (page_slots.inc), absolute or relative as CC Mode (also CC 119) says; CCs the Prophecy
+// cannot route, kept from the engine.
 //
 // Content/ (generated locally from the user's own ROM, never distributed): ic22.bin, ic12.bin,
 // state.bin, ram.bin (programs/NNN.uart + NNN.name only without ic12.bin). Without it the plugin
@@ -206,9 +207,13 @@ public:
 	// Model1 Ctrl 1-16, Model2 Ctrl 1-16 (0..1): the skin's MODEL > OSC1 / OSC2 pages. Each edits the parameter
 	// its slot's active model has at that position (kModelSlots) and shows its value; they follow OSC Set
 	static constexpr int kModelCtl1 = kHelpItem + 1;
-	static constexpr int kNumParams = kModelCtl1 + 32;
+	// how CC 102-117 move the page controls: Absolute (0..127 = the range) or relative, as endless encoders send
+	// (Rel 64: 64 +- steps, binary offset; Rel 2s: 1.. up, 127.. down, two's complement); CC 119 sets it
+	static constexpr int kCcMode = kModelCtl1 + 32;
+	static constexpr int kNumParams = kCcMode + 1;
 	// MIDI control of the skin's pages: CC 102-117 turn the 16 controls of the page CC 118 picks (page_cc)
-	static constexpr int kCcFirst = 102, kCcPage = 118;
+	static constexpr int kCcFirst = 102, kCcPage = 118, kCcModeCc = 119;
+	enum CcMode { kAbsolute, kRel64, kRel2s };
 
 	static mpc::PluginInfo makeInfo()
 	{
@@ -371,6 +376,7 @@ public:
 					const std::string name = "Model" + std::to_string(s) + " Ctrl " + std::to_string(k);
 					addParam(mpc::floatParam(id.c_str(), name.c_str(), 0.0f, 1.0f, 0.0f, "", 3));
 				}
+			addParam(mpc::choiceParam("cc_mode", "CC Mode", { "Absolute", "Rel 64", "Rel 2s" }, kAbsolute));
 			for (int s = 0; s < 2; s++)
 				for (int m = 0; m < 8; m++)
 					for (int k = 0; k < 16; k++)
@@ -868,14 +874,21 @@ private:
 	}
 
 	// MIDI CC 102-117 turn the 16 controls of a skin page (row by row from the top left), CC 118 picks the
-	// page (0 = PLAY > PERF, in the skin's order: kPageNames). The Prophecy routes only CC#0-95, so no
-	// program hears these; they do not reach the engine. On MODEL > OSC1 / OSC2 a control edits the
-	// parameter the active model has there, as the page's helper does.
+	// page (0 = PLAY > PERF, in the skin's order: kPageNames), CC 119 sets CC Mode (0 Absolute, 1 Rel 64,
+	// 2 Rel 2s). The Prophecy routes only CC#0-95, so no program hears these; they do not reach the
+	// engine. On MODEL > OSC1 / OSC2 a control edits the parameter the active model has there, as the
+	// page's helper does.
 	void page_cc(int cc, int v)
 	{
 		if (cc == kCcPage)
 		{
 			cc_page_ = std::min(v, kPageCount - 1);
+			return;
+		}
+		if (cc == kCcModeCc)
+		{
+			if (v <= kRel2s)
+				set(kCcMode, float(v));
 			return;
 		}
 		int i = page_param_[cc_page_][cc - kCcFirst];
@@ -884,8 +897,31 @@ private:
 			const int t = model_target((i - kModelCtl1) / 16, (i - kModelCtl1) % 16);
 			i = t < 0 ? -1 : kFirstProgParam + t;
 		}
-		if (i >= 0)
+		if (i < 0)
+			return;
+		const int mode = getInt(kCcMode);
+		if (mode == kAbsolute)
 			set(i, cc_plain(param(i), v));
+		else
+		{
+			const int d = mode == kRel64 ? v - 64 : (v < 64 ? v : v - 128);   // steps, + up
+			if (d != 0)
+				set(i, cc_step(param(i), get(i), d));
+		}
+	}
+
+	// d relative steps from plain value x: one step is one number, one choice, or 1/127 of a continuous
+	// range; a switch turns on going up and off going down
+	static float cc_step(const mpc::Param &p, float x, int d)
+	{
+		using K = mpc::Param::Kind;
+		if (p.kind == K::Bool)
+			return d > 0 ? 1.0f : 0.0f;
+		if (p.kind == K::Choice)
+			return float(std::clamp(int(std::lround(x)) + d, 0, std::max(0, int(p.choices.size()) - 1)));
+		if (p.kind == K::Int)
+			return std::clamp(std::round(x) + float(d), p.min, p.max);
+		return std::clamp(x + float(d) * (p.max - p.min) / 127.0f, p.min, p.max);
 	}
 
 	// a CC value 0..127 across a parameter's range: a range around 0 has 0 at 64 (as a bipolar wheel),
@@ -1480,7 +1516,7 @@ private:
 		else if (ev.isController())
 		{
 			const int cc = ev.controller(), v = ev.controllerValue();
-			if (cc >= kCcFirst && cc <= kCcPage) page_cc(cc, v);   // the skin's pages (not the Prophecy's)
+			if (cc >= kCcFirst && cc <= kCcModeCc) page_cc(cc, v);   // the skin's pages (not the Prophecy's)
 			else if (cc == 32) bank_ = v;   // 0 A, 1 B, 2.. the user programs (64 per bank)
 			else
 			{
