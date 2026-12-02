@@ -16,7 +16,7 @@ py tools/gen_prophecy_skin.py                                                   
 
 | Key | Pages (press the key again for the next) |
 |---|---|
-| PLAY | PERF, DEFINE, ARP/GLB |
+| PLAY | PERF, DEFINE, ARP/GLB, MIDI, FOLLOW (hardware controllers, below) |
 | OSC | OSC, OSC KT, PITCH EG, VOICE |
 | MODEL | OSC1, OSC2: the models the program's OSC Set uses (below) |
 | MIX | MIXER, SHAPE |
@@ -25,7 +25,7 @@ py tools/gen_prophecy_skin.py                                                   
 | EG/LFO | EG1-4, LFO1-4 |
 | FX | DIST/WAH, CHO/DLY, REV/EQ |
 
-26 pages (the MPC allows 32; sub-pages count towards it). Each page is 4 rows of 4 controls; the Q-Link banks run by
+28 pages (the MPC allows 32; sub-pages count towards it). Each page is 4 rows of 4 controls; the Q-Link banks run by
 row, top row first (`Bank Direction: RowTopDown`), so an 8-knob unit (Force) takes the top two rows. Program Mode
 Q-Links (knobs set to the program) are the PERF page's.
 
@@ -76,10 +76,10 @@ means "control k of whatever model is active".
 ## MIDI control of the pages
 
 A hardware controller with 16 knobs or encoders can work the pages: MIDI CC 118 picks the page and CC 102-117 turn
-its 16 controls, row by row from the top left (CC 102-105 the top row, CC 114-117 the bottom row). CC Mode (plugin
-parameter 771, on PLAY > DEFINE in place of MIDI In 2; also CC 119) says how the values are read: Absolute for knobs,
-Rel 64 or Rel 2s for endless encoders. The table is `plugins/Prophecy/src/page_slots.inc`, written by
-`tools/gen_prophecy_skin.py` with the skin, so it always matches the screen.
+its 16 controls, row by row from the top left (CC 102-105 the top row, CC 114-117 the bottom row). A controller with
+two such grids (32 encoders) works two pages at once: grid A through the track, grid B through Prophetic's own MIDI
+port (below). The table is `plugins/Prophecy/src/page_slots.inc`, written by `tools/gen_prophecy_skin.py` with the
+skin, so it always matches the screen. CC 118 numbers the pages of the sound; PLAY > MIDI and FOLLOW have none.
 
 | CC 118 | Page | CC 118 | Page | CC 118 | Page |
 |---|---|---|---|---|---|
@@ -102,17 +102,60 @@ Rel 64 or Rel 2s for endless encoders. The table is `plugins/Prophecy/src/page_s
 | MODEL > OSC1 / OSC2 | a control edits the parameter the slot's active model has there, as the page's knob does |
 | Ribbon | its slot turns Ribbon X (position); Z has no CC |
 | Empty slot | nothing happens |
-| Page | starts at 0 when the plugin loads and is not saved: the controller sends CC 118 when it changes page |
+| Page | Grid A Page / Grid B Page (PLAY > MIDI; saved with the project); a grid's CC 118 sets its own |
 | The Prophecy's own CCs | unchanged: the Prophecy routes only CC#0-95 (and CC19-23 turn the Perf Knobs), so no program hears CC 102-119, and they do not reach the engine |
 | Timing | the edit reaches the engine with the next block (128 samples, about 3 ms) |
 
-The MPC's screen shows the new values. Nothing goes back to the controller yet: the MPC discards a plugin's MIDI
-output (SDK `docs/host-contract.md`), so value feedback (LED rings, labels) needs the plugin's own MIDI port, untested.
+### PLAY > MIDI (plugin parameters 771-775 and MIDI In 1-3, MIDI Log)
+
+| Control | What it does |
+|---|---|
+| Grid A Page | the page grid A turns: the track's CC 102-118, and the MIDI port's on any channel but 2. Default PERF |
+| Grid B Page | the page grid B turns: the MIDI port's CC 102-118 on channel 2. Default FILTER1 |
+| CC Mode | Absolute (default), Rel 64, Rel 2s, for both grids (rules above); CC 119 sets it |
+| MIDI Port | Off (default), In, In+Out: Prophetic's own MIDI port (below) |
+| MIDI In 1-3, MIDI Log | the last messages received, the track's and the port's; MIDI Log writes them to `Content/midi_log.txt` |
+| Follow Page | the page PLAY > FOLLOW shows; set by the last control or page turned on either grid |
+
+### The own MIDI port
+
+The MPC discards a plugin's VST MIDI output (SDK `docs/host-contract.md`) and hands a track's MIDI to its plugin on
+channel 1 whatever channel it was sent on (open-mpc's device notes, 2026-10-12 and 2026-11-26), and CC 102-119 are all
+in use, so a second grid and value feedback need a port of their own. With MIDI Port on, the plugin opens an ALSA
+sequencer client "Prophetic" (libasound loaded at run time, as other MPC plugins do) with a "MIDI In" port, and with
+In+Out also a "MIDI Out" port. Other plugins' ports show up on the MPC as MIDI devices without a restart: a MIDI
+track's output can be "Prophetic MIDI In", and "Prophetic MIDI Out" is a MIDI input.
+
+| Direction | What happens |
+|---|---|
+| In | CC 102-119 on channel 2 turn grid B, on any other channel grid A; other messages are shown in MIDI In 1-3 and otherwise ignored |
+| Out (In+Out) | the values of both grids' pages as CC 102-117 (grid A channel 1, grid B channel 2), absolute (as `cc_abs`: 0..127 across the range, 64 = 0 for a range around 0), whenever one changes from any source (screen, program, automation, a grid), all 16 again when a grid changes page or the port opens; checked every 20 ms |
+| Echo | the MPC enables a plugin's port for track input, so the values sent can come back into the track as grid A turns: a track CC 102-117 that matches a value sent in the last second is ignored (once) |
+| Threads | a thread of its own opens and closes the port, waits for input (poll) and sends the feedback; the audio thread only reads what it received from a lock-free ring at the start of each block (no I/O in `process()`) |
+
+Not yet tried on an MPC: whether a controller's grid B reaches "Prophetic MIDI In" through a MIDI track (output port
+"Prophetic MIDI In", channel 2) and whether the LED rings get "Prophetic MIDI Out" (a MIDI track with that input and
+the controller as output). Keep the Prophetic track's MIDI input on the controller's grid A, not All.
+
+### PLAY > FOLLOW (plugin parameters 775-807)
+
+The MPC switches pages only with its own keys (no plugin call or skin action changes the page), so instead of
+switching, one page follows: PLAY > FOLLOW shows the page of the last control or page turned on either grid (Follow
+Page). Its header names that page; each slot shows the control's label (Follow Name 1-16: text the plugin writes, by
+page and, on the MODEL pages, model) and value, and its knob and Q-Link turn it through 16 helpers (Follow Ctrl 1-16,
+0..1, as the MODEL pages' helpers do). An empty slot shows a knob at 0 with no label. Park the MPC on FOLLOW while
+working from a controller.
+
 `plugin_test`: a CC edit on FILTER1 and on MODEL > OSC1 (Brass) gives the same value and, one block later, the same
 sound sample for sample as the screen edit; Transpose reads -12, +0, +12 at 0, 64, 127; a CC for an empty slot
 changes no parameter; CC 119 sets CC Mode (64 leaves it); in Rel 64 F1 Cutoff goes 50, +3 -1 to 52, +6 to 58, in
-Rel 2s 127, 1, 1 to 59, and stops at 99; F1 Type steps one entry and back; a project keeps CC Mode. Not yet tried on
-the device.
+Rel 2s 127, 1, 1 to 59, and stops at 99; F1 Type steps one entry and back; a project keeps CC Mode. CC 118 11 sets
+Grid A Page and FOLLOW to FILTER1, whose control 2 reads "CUTOFF" with F1 Cutoff's value and, turned to 0, sets it;
+on MODEL > OSC1 with Brass, control 1 reads "INSTRUMENT" and turns the instrument to Horn; a project keeps both pages.
+The port (on Windows a stand-in with the same thread and logic): In+Out opens and sends 16 values on each channel;
+channel 2 CC 103 127 sets F1 Cutoff (grid B on FILTER1) to 99, FOLLOW shows FILTER1, and 127 goes back on channel
+2; that value coming into the track is ignored, a real turn (40) is not; the port's CC 118 sets grid A's page on
+channel 1 and grid B's on channel 2; Off closes the port. Not yet tried on the device.
 
 ## Readability
 

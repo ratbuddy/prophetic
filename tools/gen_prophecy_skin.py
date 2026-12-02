@@ -3,7 +3,8 @@
 
 The SDK's build.py copies a project's skins/ folder as it is (gen_ui.py is not run), so this replaces
 the ui.json pages with:
-  - 8 function keys, each holding its pages as sub-pages (26 pages; MODEL > OSC1 / OSC2 follow OSC Set);
+  - 8 function keys, each holding its pages as sub-pages (28 pages; MODEL > OSC1 / OSC2 follow OSC Set;
+    PLAY > MIDI and FOLLOW are for hardware controllers, FOLLOW showing the page of the last control turned);
   - Q-Link banks by row, top row first (an 8-knob Force gets the top two rows);
   - a hardware look: knurled knobs with an amber value arc, faders, LED buttons and ladders, the
     wheels and the ribbon, readout windows with large values;
@@ -69,7 +70,7 @@ PLATE_X, PLATE_W = 16, 1248
 LABEL_Y, LABEL_H = 3, 46          # inside a slot
 CTRL_Y = 52                       # control row, 80 px tall
 
-KEYS = [("PLAY", ["PERF", "DEFINE", "ARP/GLB"]),
+KEYS = [("PLAY", ["PERF", "DEFINE", "ARP/GLB", "MIDI", "FOLLOW"]),   # MIDI, FOLLOW: hardware controllers (no CC 118 number)
         ("OSC", ["OSC", "OSC KT", "PITCH EG", "VOICE"]),
         ("MODEL", ["OSC1", "OSC2"]),   # the active models (they follow OSC Set): Model1/Model2 Ctrl 1-16
         ("MIX", ["MIXER", "SHAPE"]),
@@ -86,6 +87,11 @@ VOICE = ["Porta SW", "Porta Mode", "Porta Time", "Porta VelCtl",
          "Key Prio", "Trigger", "Trig Vel", "Trig Above",
          "Scale Key", "Scale Type", "Rand Pitch", "F Routing",
          "AT Bend", "Noise LPF", "Noise LPF KT", "OSC Set"]
+MIDI_PAGE = ["Grid A Page", "Grid B Page", "CC Mode", "MIDI Port",
+             "MIDI In 1", "MIDI In 2", "MIDI In 3", "MIDI Log",
+             "Follow Page", None, None, None,
+             None, None, None, None]
+REMOTE = ("MIDI", "FOLLOW")   # pages about the controllers, not of the sound: not reachable by CC 118
 NEW_TEXT = {
     "Wheel 1": ("WHEEL 1", "Sends what the program assigns to Wheel 1: pitch bend in every factory program. It does not spring back to the centre."),
     "Wheel 2": ("WHEEL 2", "Sends what the program assigns to Wheel 2: MIDI CC#1 in every factory program."),
@@ -358,6 +364,10 @@ def slot_defs(imgs):
         E("button", "Button", button("help_on.png", "help_off.png", 1, 1), rect(0, 0, 150, 44))])
     for k in range(1, 17):
         d["pkTarget%d" % k] = comp([], [E("button", "Button", button("target_on.png", "target_off.png", k, 17), rect(0, 0, 294, 128))])
+    # PLAY > FOLLOW: a control's label and the page's name are parameter text (Follow Name k, Follow Page) that the
+    # plugin writes; text bound to Data inside a definition, as the readouts are
+    d["pkName"] = comp([], [E("name", "Label", label("Value", 30, C_SILK, "SemiBold", case="Upper Case"), rect(0, 0, 272, LABEL_H))])
+    d["pkTitle"] = comp([], [E("title", "Label", label("Value", 30, C_LCD_TEXT, "SemiBold"), rect(0, 0, 560, 48))])
     d["pkClose"] = comp([], [
         E("text", "Label", label("Text", 24, C_ACCENT, "Bold", "horizontallyCentred verticallyCentred", text="X  CLOSE", handle="Data"), rect(0, 0, 150, 46)),
         E("button", "Button", button("close.png", "close.png", 0, 17), rect(0, 0, 150, 46))])
@@ -429,18 +439,46 @@ def range_text(name, base, choices):
     return "0 to 127"
 
 
-def build_pages(base, params_by_name, slots):
+def follow_page(key, subs, params_by_name):
+    """PLAY > FOLLOW: 16 helpers (Follow Ctrl 1-16) that turn the controls of the page Follow Page names, with
+    labels the plugin writes (Follow Name 1-16, shown as text) and the page's name in the header"""
+    controls = []
+    for k in range(1, 17):
+        controls.append({"kind": "follow", "bi": False, "params": [params_by_name["Follow Ctrl %d" % k]], "name": "Follow Ctrl %d" % k,
+                         "label": "CONTROL %d" % k, "help": T.FOLLOW_HELP % k, "range": "that control's", "vis": None,
+                         "choices": None, "captions": None, "label_param": params_by_name["Follow Name %d" % k]})
+    return {"key": key, "name": "FOLLOW", "subs": subs, "controls": controls, "follow": params_by_name["Follow Page"]}
+
+
+def build_pages(base, params_by_name, slots, remote=True):
+    """the skin's pages; remote=False leaves out MIDI and FOLLOW (the pages CC 118 numbers)"""
     src = {p["name"]: p["controls"] for p in base["pages"]}
     ctl = {c["param"]: c for cs in src.values() for c in cs if "param" in c}
     pages = []
     for key, subs in KEYS:
         for sub in subs:
+            if sub in REMOTE and not remote:
+                continue
+            if sub == "FOLLOW":
+                pages.append(follow_page(key, subs, params_by_name))
+                continue
             if sub in ("OSC1", "OSC2"):
                 pages.append({"key": key, "name": sub, "subs": subs, "controls": model_page(sub, base, params_by_name, ctl, slots),
                               "model": params_by_name["%s Model" % sub]})
                 continue
             if sub == "PERF":
                 spec = [ctl.get(n, {"param": n}) for n in PERF]
+            elif sub == "MIDI":
+                spec = []
+                for n in MIDI_PAGE:
+                    if n is None:
+                        spec.append({"widget": "empty"})
+                    elif n in ctl:
+                        spec.append(ctl[n])
+                    elif params_by_name[n]["kind"] == "choice":
+                        spec.append({"param": n, "widget": "slider", "overlay": "menu"})
+                    else:
+                        spec.append({"param": n, "widget": "knob"})
             elif sub == "VOICE":
                 spec = [ctl[n] for n in VOICE]
             else:
@@ -529,22 +567,48 @@ def write_model_table(slots):
 
 
 def write_page_table(pages):
-    """plugins/Prophecy/src/page_slots.inc: the plugin parameter each control of each skin page edits, for MIDI
-    control of the pages (CC 118 = page, CC 102-117 = its controls; names are the plugin's own, no ROM data)"""
+    """plugins/Prophecy/src/page_slots.inc: what each control of each skin page edits and is called, for MIDI
+    control of the pages (CC 118 = page, CC 102-117 = its controls) and PLAY > FOLLOW (names and labels are the
+    plugin's and this project's own, no ROM data)"""
+    cs = lambda s: json.dumps(s) if s else "nullptr"   # a C string (ASCII)
+    short = lambda pg: ("MODEL " + pg["name"]) if pg["key"] == "MODEL" else pg["name"]
     lines = ["// Generated by tools/gen_prophecy_skin.py from the skin's pages. Do not edit.",
-             "// kPageSlots[page][slot]: the plugin parameter (by name) that control slot+1 of a skin page edits, pages",
-             "// in the skin's order (PLAY > PERF = 0), slots row by row from the top left (nullptr: an empty slot).",
-             "// MIDI CC %d picks the page, CC %d-%d turn its 16 controls (absolute or relative: CC Mode). MODEL > OSC1 /" % (
+             "// Pages in the skin's order (PLAY > PERF = 0) without PLAY > MIDI / FOLLOW; slots row by row from the top",
+             "// left (nullptr: an empty slot). MIDI CC %d picks the page, CC %d-%d turn its 16 controls (absolute or" % (
                  CC_PAGE, CC_FIRST, CC_FIRST + 15),
-             "// OSC2 name the Model1 / Model2 Ctrl helpers: the plugin edits the parameter the slot's active model has there.",
+             "// relative: CC Mode). MODEL > OSC1 / OSC2 name the Model1 / Model2 Ctrl helpers: the plugin edits the",
+             "// parameter the slot's active model has there.",
              "static constexpr int kPageCount = %d;" % len(pages),
+             "// the page's name (Follow Page's text) and the short one (the Grid A / B Page and Follow Page lists)",
              "static const char *const kPageNames[kPageCount] = {"]
-    lines += ['\t"%s > %s",' % (pg["key"], pg["name"]) for pg in pages]
-    lines += ["};", "static const char *const kPageSlots[kPageCount][16] = {"]
+    lines += ["\t%s," % cs("%s > %s" % (pg["key"], pg["name"])) for pg in pages]
+    lines += ["};", "static const char *const kPageShort[kPageCount] = {"]
+    lines += ["\t%s," % cs(short(pg)) for pg in pages]
+    lines += ["};", "// MODEL > OSC1 = 1, OSC2 = 2 (their labels are per model: kModelLabels), else 0",
+              "static const int kPageModelSlot[kPageCount] = { %s };" % ", ".join(
+                  str(int(pg["name"][3])) if pg.get("model") else "0" for pg in pages),
+              "// kPageSlots[page][slot]: the plugin parameter (by name) the control edits",
+              "static const char *const kPageSlots[kPageCount][16] = {"]
     for i, pg in enumerate(pages):
         names = [c["params"][0]["name"] if c else None for c in pg["controls"]]
-        lines.append("\t{ " + ", ".join('"%s"' % n if n else "nullptr" for n in names) + " },   // %d %s > %s" % (
-            i, pg["key"], pg["name"]))
+        lines.append("\t{ " + ", ".join(cs(n) for n in names) + " },   // %d %s > %s" % (i, pg["key"], pg["name"]))
+    lines += ["};", "// kPageLabels[page][slot]: the control's label on the screen (nullptr on the MODEL pages: kModelLabels)",
+              "static const char *const kPageLabels[kPageCount][16] = {"]
+    for i, pg in enumerate(pages):
+        labels = [None if (c is None or pg.get("model")) else c["label"] for c in pg["controls"]]
+        lines.append("\t{ " + ", ".join(cs(n) for n in labels) + " },   // %d" % i)
+    lines += ["};", "// kModelLabels[slot 0/1][model: None, Std, Comb, VPM, Mod, Brass, Reed, Pluck][control]: MODEL > OSC1 / OSC2",
+              "static const char *const kModelLabels[2][8][16] = {"]
+    for s in (1, 2):
+        pg = next(p for p in pages if p.get("model") and p["name"] == "OSC%d" % s)
+        lines.append("\t{")
+        for mi, m in enumerate(MODELS):
+            labels = []
+            for c in pg["controls"]:
+                v = next((x for x in c["variants"] if x["vis"][1] == mi), None) if c else None
+                labels.append(v["label"] if v else None)
+            lines.append("\t\t{ " + ", ".join(cs(n) for n in labels) + " },   // " + m)
+        lines.append("\t},")
     lines.append("};")
     PAGE_INC.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
 
@@ -605,6 +669,8 @@ def vis_inv(vis):
 
 def slot_def_name(c):
     k = c["kind"]
+    if k == "follow":
+        return "pkKnob_uni"
     if k in ("knob", "fader", "wheel"):
         return {"knob": "pkKnob_", "fader": "pkFader_", "wheel": "pkWheel_"}[k] + ("bi" if c["bi"] else "uni")
     if k == "seg":
@@ -636,6 +702,10 @@ def tab_component(page):
         kids.append(E("no model", "Label", label("Text", 36, C_DIM, "Regular", "horizontallyCentred verticallyCentred",
                       text="This OSC Set has no %s: the Brass, Reed and Pluck sets use OSC1 only" % page["name"]),
                       rect(16, 260, 1248, 80), invalid="Hide", inv=vis_inv((mp, 0))))
+    if page.get("follow"):   # the followed page's name (Follow Page's text)
+        x += text_width(page["name"], 30) + 24
+        kids.append(E("follow title", "pkTitle", obj(("version", 1), ("handleName", "Data")), rect(x, 2, 560, 48),
+                      remap=[("Data", "Parameter %d" % page["follow"]["index"])]))
     right = 1264 - 150
     kids.append(E("help", "pkHelp", obj(("version", 1), ("handleName", "Data")), rect(right, 4, 150, 44), focus="Yes", remap=[("Data", HELP)]))
     if len(page["subs"]) > 1:
@@ -667,8 +737,12 @@ def tab_component(page):
                 remap = [("Data", "Parameter %d" % c["params"][0]["index"])]   # a model variant binds its slot's helper
             tag = c["name"] + (" " + v["name"] if c["kind"] == "multi" else "")
             # text first, the control (and its buttons) above it: text on top of a button can take its touches
-            kids.append(E(tag + " label", "Label", label("Text", 30, C_SILK, "SemiBold", text=v["label"], case="Upper Case"),
-                          rect(sx + 14, sy + LABEL_Y, 272, LABEL_H), invalid="Hide", inv=inv))
+            if v["kind"] == "follow":   # the label is the followed control's (Follow Name k's text)
+                kids.append(E(tag + " label", "pkName", obj(("version", 1), ("handleName", "Data")), rect(sx + 14, sy + LABEL_Y, 272, LABEL_H),
+                              remap=[("Data", "Parameter %d" % v["label_param"]["index"])]))
+            else:
+                kids.append(E(tag + " label", "Label", label("Text", 30, C_SILK, "SemiBold", text=v["label"], case="Upper Case"),
+                              rect(sx + 14, sy + LABEL_Y, 272, LABEL_H), invalid="Hide", inv=inv))
             if v["kind"] == "seg":
                 n = len(v["choices"])
                 w = seg_width(n)
@@ -737,8 +811,11 @@ def build(params_path, out):
     if "Model1 Ctrl 1" not in by_name:
         raise SystemExit("wrote %s; params.json has no Model1/Model2 Ctrl parameters yet: rebuild the native plugin "
                          "(it includes that table) and run this again" % INC)
+    write_page_table(build_pages(base, by_name, slots, remote=False))
+    if "Follow Page" not in by_name:
+        raise SystemExit("wrote %s; params.json has no Grid / Follow parameters yet: rebuild the native plugin "
+                         "(it includes that table) and run this again" % PAGE_INC)
     pages = build_pages(base, by_name, slots)
-    write_page_table(pages)
     out.mkdir(parents=True, exist_ok=True)
     for f in out.glob("*.png"):
         f.unlink()

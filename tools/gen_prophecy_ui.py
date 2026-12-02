@@ -38,7 +38,6 @@ EXTRA = {"Volume": ("float", 0, 1), "Engine Load": ("float", 0, 1), "Porta SW": 
          "Pat Gate": ("int", 0, 100), "Pat Offset": ("int", -49, 49), "Arp Type": ("choice", 0, 3),
          "Arp Oct Alt": ("choice", 0, 2),
          "MIDI In 1": ("int", 0, 999), "MIDI In 2": ("int", 0, 999), "MIDI In 3": ("int", 0, 999), "MIDI Log": ("bool", 0, 1), "Idle Sleep": ("bool", 0, 1),
-         "CC Mode": ("choice", 0, 2),
          "Voices": ("int", 1, 8),
          **{f"User1 {n}": ("int", -100, 100) for n in ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]}}
 
@@ -154,7 +153,7 @@ PAGES2 = [
     ("DEFINE", ["PE Ed Set", "PE Ed Knob", "PE Param", "PE Curve",
                 "PE Left", "PE Right", "Arp Type", "Arp Oct Alt",
                 "Pat Ed Step", "Pat Tone", "Pat Velocity", "Pat Gate",
-                "Pat Offset", "MIDI In 1", "CC Mode", "MIDI Log"]),
+                "Pat Offset", "MIDI In 1", "MIDI In 2", "MIDI Log"]),
     ("MIXER", ["Mx O1>1 Lvl", "Mx O2>1 Lvl", "Mx Sub>1 Lvl", "Mx Nz>1 Lvl",
                "Mx O1>2 Lvl", "Mx O2>2 Lvl", "Mx Sub>2 Lvl", "Mx Nz>2 Lvl",
                "Mx FB>1 Lvl", "Mx FB>2 Lvl", "Engine Load", "empty",

@@ -146,7 +146,13 @@ EXPLICIT = {
     "MIDI In 1": ("MIDI IN 1", "Display only: the latest MIDI message received."),
     "MIDI In 2": ("MIDI IN 2", "Display only: the MIDI message before that."),
     "MIDI Log": ("MIDI LOG", "On: every MIDI message received is written to midi_log.txt in the plugin's Content folder."),
-    "CC Mode": ("CC MODE", "How a controller's CC 102-117 turn the page controls (CC 118 picks the page). Absolute: 0-127 is the whole range. Rel 64: endless encoders, 65 one step up, 63 one step down. Rel 2s: 1 up, 127 down. CC 119 sets it: 0, 1, 2."),
+    # PLAY > MIDI: hardware controllers (docs/UI.md, "MIDI control of the pages")
+    "Grid A Page": ("GRID A PAGE", "The page a controller's CC 102-117 turn, on the track's MIDI (its CC 118 picks it). Also MIDI Port messages on any channel but 2."),
+    "Grid B Page": ("GRID B PAGE", "The page a second grid turns: CC 102-117 on channel 2 of Prophetic's own MIDI port (MIDI Port on). Its CC 118 picks it."),
+    "CC Mode": ("CC MODE", "How CC 102-117 move controls. Absolute: 0-127 is the whole range. Rel 64: 65 up, 63 down. Rel 2s: 1 up, 127 down. CC 119 sets it (0, 1, 2)."),
+    "MIDI Port": ("MIDI PORT", "Prophetic's own MIDI port on the MPC. In: takes the grids' CCs. In+Out: also sends the grids' values back (CC 102-117, channels 1 and 2)."),
+    "MIDI In 3": ("MIDI IN 3", "Display only: the MIDI message before MIDI In 2."),
+    "Follow Page": ("FOLLOW PAGE", "The page PLAY > FOLLOW shows: the page of the last control turned on a controller. Pick one here to show it there."),
     # PLAY > ARP/GLB
     "Arp On": ("ARP ON", "Turns the arpeggiator on."),
     "Arp Pattern": ("ARP PATTERN", "Up, Down, Alt1, Alt2, Random, or one of the five stored patterns."),
@@ -244,6 +250,10 @@ EXPLICIT = {
 SINGLE = {"EG1", "EG2", "EG3", "EG4", "LFO1", "LFO2", "LFO3", "LFO4", "FILTER1", "FILTER2", "AMP EG", "PITCH EG",
           "O1 VPM", "O2 VPM", "BRASS", "REED", "PLUCK"}
 MIXSRC = {"O1": "OSC1", "O2": "OSC2", "Sub": "SUB", "Nz": "NOISE", "FB": "FDBK"}
+
+
+FOLLOW_HELP = ("Control %d of the page named above: the page of the last control turned on a MIDI controller, "
+               "or the one picked in Follow Page. Its Q-Link turns it too.")
 
 
 def label_help(page, n):

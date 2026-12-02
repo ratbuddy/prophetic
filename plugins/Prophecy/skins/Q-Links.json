@@ -37,7 +37,7 @@
                 "Q-Links": {
                     "Q-Link 1": 723,
                     "Q-Link 2": 726,
-                    "Q-Link 3": 771,
+                    "Q-Link 3": 727,
                     "Q-Link 4": 729,
                     "Q-Link 5": 719,
                     "Q-Link 6": 720,
@@ -74,6 +74,52 @@
                     "Q-Link 14": 532,
                     "Q-Link 15": 533,
                     "Q-Link 16": 536
+                }
+            },
+            {
+                "Tab": 1,
+                "SubTab": 4,
+                "Bank Direction": "RowTopDown",
+                "Q-Links": {
+                    "Q-Link 1": -1,
+                    "Q-Link 2": -1,
+                    "Q-Link 3": -1,
+                    "Q-Link 4": -1,
+                    "Q-Link 5": 775,
+                    "Q-Link 6": -1,
+                    "Q-Link 7": -1,
+                    "Q-Link 8": -1,
+                    "Q-Link 9": 726,
+                    "Q-Link 10": 727,
+                    "Q-Link 11": 728,
+                    "Q-Link 12": 729,
+                    "Q-Link 13": 772,
+                    "Q-Link 14": 773,
+                    "Q-Link 15": 771,
+                    "Q-Link 16": 774
+                }
+            },
+            {
+                "Tab": 1,
+                "SubTab": 5,
+                "Bank Direction": "RowTopDown",
+                "Q-Links": {
+                    "Q-Link 1": 788,
+                    "Q-Link 2": 789,
+                    "Q-Link 3": 790,
+                    "Q-Link 4": 791,
+                    "Q-Link 5": 784,
+                    "Q-Link 6": 785,
+                    "Q-Link 7": 786,
+                    "Q-Link 8": 787,
+                    "Q-Link 9": 780,
+                    "Q-Link 10": 781,
+                    "Q-Link 11": 782,
+                    "Q-Link 12": 783,
+                    "Q-Link 13": 776,
+                    "Q-Link 14": 777,
+                    "Q-Link 15": 778,
+                    "Q-Link 16": 779
                 }
             },
             {

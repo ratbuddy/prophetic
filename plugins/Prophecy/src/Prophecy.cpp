@@ -34,7 +34,9 @@
 // pattern/on/octave/latch/key sync, PE1-4 on/off), pitch bend, channel aftertouch, bank select
 // (CC0 0 + CC32 1 = bank B) + program change. CC 102-117 turn the 16 controls of the skin page that
 // CC 118 picks (page_slots.inc), absolute or relative as CC Mode (also CC 119) says; CCs the Prophecy
-// cannot route, kept from the engine.
+// cannot route, kept from the engine. That is grid A (Grid A Page); MIDI Port opens Prophetic's own ALSA
+// MIDI port (port_loop), whose channel 2 is grid B (Grid B Page) and which with In+Out sends both grids'
+// values back. PLAY > FOLLOW shows the page of the last control turned (Follow Page, Follow Ctrl / Name).
 //
 // Content/ (generated locally from the user's own ROM, never distributed): ic22.bin, ic12.bin,
 // state.bin, ram.bin (programs/NNN.uart + NNN.name only without ic12.bin). Without it the plugin
@@ -53,11 +55,18 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <memory>
 #include <vector>
 #include <thread>
 #include <chrono>
 #if defined(__linux__)
+#include <dlfcn.h>
+#include <poll.h>
 #include <sched.h>
+#endif
+#if defined(_WIN32)
+#include <deque>
+#include <mutex>
 #endif
 
 #include "model_slots.inc"   // kModelSlots: what Model1/Model2 Ctrl 1-16 edit per model (tools/gen_prophecy_skin.py)
@@ -155,6 +164,154 @@ private:
 
 const std::vector<std::string> kModelNames = { "None", "Std", "Comb", "VPM", "Mod", "Brass", "Reed", "Pluck" };
 
+// Prophetic's own MIDI port (MIDI Port In / In+Out). The MPC discards a plugin's VST MIDI output and hands a
+// track's MIDI to its plugin on channel 1, so a second controller grid and value feedback need a port of their
+// own: on the MPC an ALSA sequencer client "Prophetic" with a writable "MIDI In" and a readable "MIDI Out"
+// port, libasound loaded at run time (as other MPC plugins do; the MPC lists such ports as MIDI devices). Only
+// the port thread uses it, never the audio thread.
+class MidiPort
+{
+public:
+	virtual ~MidiPort() = default;
+	virtual void wait(int ms) = 0;                        // until input may be there, at most ms
+	virtual bool read(std::uint8_t (&m)[3]) = 0;          // the next message received (status, data 1, data 2)
+	virtual void write(const std::uint8_t (&m)[3]) = 0;   // a controller change out (In+Out)
+};
+
+#if defined(__linux__)
+class SeqPort final : public MidiPort
+{
+public:
+	~SeqPort() override
+	{
+		if (seq_ != nullptr)
+			close_(seq_);
+	}
+	bool open(bool out)
+	{
+		static void *const lib = dlopen("libasound.so.2", RTLD_NOW | RTLD_LOCAL);
+		if (lib == nullptr)
+			return false;
+		open_ = reinterpret_cast<int (*)(void **, const char *, int, int)>(dlsym(lib, "snd_seq_open"));
+		name_ = reinterpret_cast<int (*)(void *, const char *)>(dlsym(lib, "snd_seq_set_client_name"));
+		port_ = reinterpret_cast<int (*)(void *, const char *, unsigned, unsigned)>(dlsym(lib, "snd_seq_create_simple_port"));
+		input_ = reinterpret_cast<int (*)(void *, Event **)>(dlsym(lib, "snd_seq_event_input"));
+		output_ = reinterpret_cast<int (*)(void *, Event *)>(dlsym(lib, "snd_seq_event_output_direct"));
+		close_ = reinterpret_cast<int (*)(void *)>(dlsym(lib, "snd_seq_close"));
+		fds_ = reinterpret_cast<int (*)(void *, pollfd *, unsigned, short)>(dlsym(lib, "snd_seq_poll_descriptors"));
+		if (!open_ || !name_ || !port_ || !input_ || !output_ || !close_)
+			return false;
+		if (open_(&seq_, "default", out ? kOpenDuplex : kOpenInput, kNonBlock) < 0)
+		{
+			seq_ = nullptr;
+			return false;
+		}
+		name_(seq_, "Prophetic");
+		in_ = port_(seq_, "MIDI In", kCapWrite | kCapSubsWrite, kTypeMidiGeneric | kTypeApplication);
+		if (out)
+			out_ = port_(seq_, "MIDI Out", kCapRead | kCapSubsRead, kTypeMidiGeneric | kTypeApplication);
+		return in_ >= 0;
+	}
+	void wait(int ms) override
+	{
+		pollfd fd[4];
+		const int n = fds_ != nullptr ? fds_(seq_, fd, 4, POLLIN) : 0;
+		if (n > 0)
+			::poll(fd, nfds_t(n), ms);
+		else
+			std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+	}
+	bool read(std::uint8_t (&m)[3]) override
+	{
+		Event *ev = nullptr;
+		while (input_(seq_, &ev) >= 0)   // non-blocking: -EAGAIN when there is nothing
+			if (ev != nullptr && ev->type == kController)
+			{
+				const std::int32_t v = ev->data.control.value;
+				m[0] = std::uint8_t(0xb0 | (ev->data.control.channel & 15));
+				m[1] = std::uint8_t(ev->data.control.param & 127);
+				m[2] = std::uint8_t(v < 0 ? 0 : (v > 127 ? 127 : v));
+				return true;
+			}
+		return false;
+	}
+	void write(const std::uint8_t (&m)[3]) override
+	{
+		if (out_ < 0 || (m[0] & 0xf0) != 0xb0)
+			return;
+		Event ev{};   // snd_seq_ev_clear, _set_source(out), _set_subs, _set_direct, _set_controller
+		ev.type = kController;
+		ev.queue = kQueueDirect;
+		ev.source.port = std::uint8_t(out_);
+		ev.dest.client = kAddressSubscribers;
+		ev.dest.port = kAddressUnknown;
+		ev.data.control.channel = std::uint8_t(m[0] & 15);
+		ev.data.control.param = m[1];
+		ev.data.control.value = m[2];
+		output_(seq_, &ev);
+	}
+
+private:
+	struct Addr { std::uint8_t client, port; };
+	struct Event   // snd_seq_event_t (alsa/seq_event.h)
+	{
+		std::uint8_t type, flags, tag, queue;
+		std::uint32_t time[2];
+		Addr source, dest;
+		union
+		{
+			struct { std::uint8_t channel, unused[3]; std::uint32_t param; std::int32_t value; } control;
+			std::uint8_t raw8[12];
+		} data;
+	};
+	static_assert(sizeof(Event) == 28, "snd_seq_event_t is 28 bytes");
+	static constexpr int kOpenInput = 2, kOpenDuplex = 3, kNonBlock = 1;   // SND_SEQ_OPEN_*, SND_SEQ_NONBLOCK
+	static constexpr unsigned kCapRead = 1u << 0, kCapWrite = 1u << 1, kCapSubsRead = 1u << 5, kCapSubsWrite = 1u << 6;
+	static constexpr unsigned kTypeMidiGeneric = 1u << 1, kTypeApplication = 1u << 20;
+	static constexpr std::uint8_t kController = 10, kQueueDirect = 253, kAddressSubscribers = 254, kAddressUnknown = 253;
+	void *seq_ = nullptr;
+	int in_ = -1, out_ = -1;
+	int (*open_)(void **, const char *, int, int) = nullptr;
+	int (*name_)(void *, const char *) = nullptr;
+	int (*port_)(void *, const char *, unsigned, unsigned) = nullptr;
+	int (*input_)(void *, Event **) = nullptr;
+	int (*output_)(void *, Event *) = nullptr;
+	int (*close_)(void *) = nullptr;
+	int (*fds_)(void *, pollfd *, unsigned, short) = nullptr;
+};
+#endif
+
+#if defined(_WIN32)
+// plugin_test's stand-in for the port (the Windows test build): it hands messages in and takes them out
+// through the dispatcher (prophecy_dispatcher, effVendorSpecific)
+class TestPort final : public MidiPort
+{
+public:
+	TestPort(std::mutex &mu, std::deque<std::uint32_t> &in, std::deque<std::uint32_t> &out) : mu_(mu), in_(in), out_(out) {}
+	void wait(int ms) override { std::this_thread::sleep_for(std::chrono::milliseconds(ms < 2 ? ms : 2)); }
+	bool read(std::uint8_t (&m)[3]) override
+	{
+		std::lock_guard<std::mutex> lk(mu_);
+		if (in_.empty())
+			return false;
+		const std::uint32_t v = in_.front();
+		in_.pop_front();
+		m[0] = std::uint8_t(v), m[1] = std::uint8_t((v >> 8) & 127), m[2] = std::uint8_t((v >> 16) & 127);
+		return true;
+	}
+	void write(const std::uint8_t (&m)[3]) override
+	{
+		std::lock_guard<std::mutex> lk(mu_);
+		out_.push_back(std::uint32_t(m[0]) | std::uint32_t(m[1]) << 8 | std::uint32_t(m[2]) << 16);
+	}
+
+private:
+	std::mutex &mu_;
+	std::deque<std::uint32_t> &in_, &out_;
+};
+constexpr VstInt32 kTestPortIn = 0x4b50696e, kTestPortOut = 0x4b506f75, kTestPortState = 0x4b507374;   // 'KPin' 'KPou' 'KPst'
+#endif
+
 } // namespace
 
 class Prophecy : public mpc::Plugin
@@ -210,7 +367,16 @@ public:
 	// how CC 102-117 move the page controls: Absolute (0..127 = the range) or relative, as endless encoders send
 	// (Rel 64: 64 +- steps, binary offset; Rel 2s: 1.. up, 127.. down, two's complement); CC 119 sets it
 	static constexpr int kCcMode = kModelCtl1 + 32;
-	static constexpr int kNumParams = kCcMode + 1;
+	// hardware controllers (PLAY > MIDI, FOLLOW): the pages grid A (the track's CC 102-118, or the own MIDI port
+	// on any channel but 2) and grid B (the own port, channel 2) turn; the own MIDI port (Off, In, In+Out); the
+	// page PLAY > FOLLOW shows; its 16 helpers (0..1, like Model<s> Ctrl) and their labels (page * 8 + model)
+	static constexpr int kGridAPage = kCcMode + 1, kGridBPage = kGridAPage + 1;
+	static constexpr int kMidiPort = kGridBPage + 1;
+	static constexpr int kFollowPage = kMidiPort + 1;
+	static constexpr int kFollowCtl1 = kFollowPage + 1;
+	static constexpr int kFollowName1 = kFollowCtl1 + 16;
+	static constexpr int kNumParams = kFollowName1 + 16;
+	enum PortMode { kPortOff, kPortIn, kPortInOut };
 	// MIDI control of the skin's pages: CC 102-117 turn the 16 controls of the page CC 118 picks (page_cc)
 	static constexpr int kCcFirst = 102, kCcPage = 118, kCcModeCc = 119;
 	enum CcMode { kAbsolute, kRel64, kRel2s };
@@ -377,6 +543,23 @@ public:
 					addParam(mpc::floatParam(id.c_str(), name.c_str(), 0.0f, 1.0f, 0.0f, "", 3));
 				}
 			addParam(mpc::choiceParam("cc_mode", "CC Mode", { "Absolute", "Rel 64", "Rel 2s" }, kAbsolute));
+			{
+				const std::vector<std::string> pages(kPageShort, kPageShort + kPageCount);
+				addParam(mpc::choiceParam("grid_a_page", "Grid A Page", pages, 0));
+				addParam(mpc::choiceParam("grid_b_page", "Grid B Page", pages, 11));   // FILTER > FILTER1
+				addParam(mpc::choiceParam("midi_port", "MIDI Port", { "Off", "In", "In+Out" }, kPortOff));
+				addParam(mpc::choiceParam("follow_page", "Follow Page", pages, 0));
+				for (int k = 1; k <= 16; k++)
+				{
+					const std::string id = "f_" + std::to_string(k), name = "Follow Ctrl " + std::to_string(k);
+					addParam(mpc::floatParam(id.c_str(), name.c_str(), 0.0f, 1.0f, 0.0f, "", 3));
+				}
+				for (int k = 1; k <= 16; k++)   // display only: the label of control k of the followed page
+				{
+					const std::string id = "fn_" + std::to_string(k), name = "Follow Name " + std::to_string(k);
+					addParam(mpc::intParam(id.c_str(), name.c_str(), 0, kPageCount * 8 - 1, 0));
+				}
+			}
 			for (int s = 0; s < 2; s++)
 				for (int m = 0; m < 8; m++)
 					for (int k = 0; k < 16; k++)
@@ -426,6 +609,7 @@ public:
 #endif
 		log_path_ = (std::filesystem::path(mpc::contentFolder()) / "midi_log.txt").string();
 		log_thread_ = std::thread([this] { log_loop(); });
+		port_thread_ = std::thread([this] { port_loop(); });
 		if (numParams() != kNumParams)   // the index constants above must match the declarations
 			std::fprintf(stderr, "KP Sim Prophetic: %d parameters declared, %d expected\n", numParams(), kNumParams);
 
@@ -533,6 +717,21 @@ public:
 			const int m = os < 0 ? 0 : kp::prm::model_of(os, s + 1);
 			const int t = m > 0 && m < 8 ? helper_target_[s][m][k] : -1;
 			out = t >= 0 ? kp::prm::text(kp::prm::kDefs[t], raw_of(t)) : "-";
+			return true;
+		}
+		if (index >= kFollowCtl1 && index < kFollowCtl1 + 16)   // the followed control's own text
+		{
+			const int t = page_target(getInt(kFollowPage), index - kFollowCtl1);
+			out = t >= 0 ? displayText(t) : "";
+			return true;
+		}
+		if (index >= kFollowName1 && index < kFollowName1 + 16)   // its label: page * 8 + model
+		{
+			const int code = int(std::lround(plain)), p = code / 8, m = code % 8, k = index - kFollowName1;
+			const char *s = nullptr;
+			if (p >= 0 && p < kPageCount)
+				s = kPageModelSlot[p] > 0 ? kModelLabels[kPageModelSlot[p] - 1][m][k] : kPageLabels[p][k];
+			out = s != nullptr ? s : "";
 			return true;
 		}
 		if (index == kLoad)
@@ -667,12 +866,15 @@ public:
 		if (revert_volume_.exchange(false))
 			set(kVolume, user_volume_.load());      // the master volume is not part of a program
 		model_helpers_in();
+		follow_helpers_in();
 		sync_edits();
 		sync_controllers();
 		model_helpers_out();
+		follow_helpers_out();
 		if (first_added > 0)
 			resync_voices(first_added);
 		update_arp();
+		port_messages();
 		for (int e = 0; e < ctx.numMidiEvents; ++e)
 			handle(ctx.midi[e]);
 		{
@@ -873,16 +1075,34 @@ private:
 		}
 	}
 
+	// the parameter control k (0..15) of page p edits (-1: none); on MODEL > OSC1 / OSC2 the one the slot's
+	// active model has there, as the page's helper does
+	int page_target(int p, int k) const
+	{
+		if (p < 0 || p >= kPageCount || k < 0 || k > 15)
+			return -1;
+		int i = page_param_[p][k];
+		if (i >= kModelCtl1 && i < kModelCtl1 + 32)
+		{
+			const int t = model_target((i - kModelCtl1) / 16, (i - kModelCtl1) % 16);
+			i = t < 0 ? -1 : kFirstProgParam + t;
+		}
+		return i;
+	}
+
 	// MIDI CC 102-117 turn the 16 controls of a skin page (row by row from the top left), CC 118 picks the
 	// page (0 = PLAY > PERF, in the skin's order: kPageNames), CC 119 sets CC Mode (0 Absolute, 1 Rel 64,
-	// 2 Rel 2s). The Prophecy routes only CC#0-95, so no program hears these; they do not reach the
-	// engine. On MODEL > OSC1 / OSC2 a control edits the parameter the active model has there, as the
-	// page's helper does.
-	void page_cc(int cc, int v)
+	// 2 Rel 2s). Grid g 0 (A: the track, or the own port on any channel but 2) turns Grid A Page, 1 (B: the
+	// own port, channel 2) Grid B Page; PLAY > FOLLOW then shows that page. The Prophecy routes only
+	// CC#0-95, so no program hears these; they do not reach the engine.
+	void grid_cc(int g, int cc, int v)
 	{
+		const int page = g == 0 ? kGridAPage : kGridBPage;
 		if (cc == kCcPage)
 		{
-			cc_page_ = std::min(v, kPageCount - 1);
+			const int p = std::min(v, kPageCount - 1);
+			set(page, float(p));
+			set(kFollowPage, float(p));
 			return;
 		}
 		if (cc == kCcModeCc)
@@ -891,14 +1111,10 @@ private:
 				set(kCcMode, float(v));
 			return;
 		}
-		int i = page_param_[cc_page_][cc - kCcFirst];
-		if (i >= kModelCtl1 && i < kModelCtl1 + 32)
-		{
-			const int t = model_target((i - kModelCtl1) / 16, (i - kModelCtl1) % 16);
-			i = t < 0 ? -1 : kFirstProgParam + t;
-		}
+		const int p = getInt(page), i = page_target(p, cc - kCcFirst);
 		if (i < 0)
 			return;
+		set(kFollowPage, float(p));
 		const int mode = getInt(kCcMode);
 		if (mode == kAbsolute)
 			set(i, cc_plain(param(i), v));
@@ -942,6 +1158,194 @@ private:
 		else
 			x = p.min + (p.max - p.min) * float(v) / 127.0f;
 		return p.kind == K::Int ? std::round(x) : x;
+	}
+
+	// a parameter's value as an absolute CC value (cc_plain the other way): what the grids' LED rings show
+	static int cc_abs(const mpc::Param &p, float x)
+	{
+		using K = mpc::Param::Kind;
+		if (p.kind == K::Bool)
+			return x >= 0.5f ? 127 : 0;
+		float v = 0.0f;
+		if (p.kind == K::Choice)
+		{
+			const int n = int(p.choices.size());
+			v = n > 1 ? std::clamp(x, 0.0f, float(n - 1)) * 127.0f / float(n - 1) : 0.0f;
+		}
+		else if (p.min < 0.0f && p.max > 0.0f)
+			v = x >= 0.0f ? 64.0f + 63.0f * x / p.max : 64.0f - 64.0f * x / p.min;
+		else if (p.max > p.min)
+			v = 127.0f * (x - p.min) / (p.max - p.min);
+		return std::clamp(int(std::lround(v)), 0, 127);
+	}
+
+	static std::uint32_t now_ms()
+	{
+		return std::uint32_t(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
+	}
+
+	// port thread: a CC value it sends; the MPC may route the port's output back into the track (it enables a
+	// plugin's port for track input), and that echo must not move grid A
+	void remember_sent(int cc, int v)
+	{
+		echo_[echo_next_++ & 63].store(0x80000000u | std::uint32_t(cc & 127) << 24 | std::uint32_t(v & 127) << 16 | (now_ms() & 0xffff),
+		                               std::memory_order_release);
+	}
+
+	// audio thread: the track's CC is the echo of one the port sent within the last second (each is taken once)
+	bool is_echo(int cc, int v)
+	{
+		if (port_state_.load(std::memory_order_relaxed) != kPortInOut)
+			return false;
+		const std::uint32_t now = now_ms();
+		for (auto &e : echo_)
+		{
+			std::uint32_t x = e.load(std::memory_order_acquire);
+			if ((x >> 31) && int((x >> 24) & 127) == cc && int((x >> 16) & 127) == v && ((now - x) & 0xffff) < 1000 &&
+			    e.compare_exchange_strong(x, 0))
+				return true;
+		}
+		return false;
+	}
+
+	// port thread, In+Out: the values of the grids' pages as CC 102-117, grid A on channel 1, B on channel 2,
+	// whenever one changes (from any source); everything again when a grid changes page or the port opens
+	void feedback(MidiPort &port, int (&page)[2], int (&val)[2][16])
+	{
+		for (int g = 0; g < 2; g++)
+		{
+			const int p = std::clamp(getInt(g == 0 ? kGridAPage : kGridBPage), 0, kPageCount - 1);
+			if (p != page[g])
+			{
+				page[g] = p;
+				for (int &v : val[g])
+					v = -1;
+			}
+			for (int k = 0; k < 16; k++)
+			{
+				const int t = page_target(p, k);
+				const int v = t < 0 ? 0 : cc_abs(param(t), get(t));
+				if (v == val[g][k])
+					continue;
+				val[g][k] = v;
+				remember_sent(kCcFirst + k, v);   // before it goes: the echo can be back at once
+				const std::uint8_t m[3] = { std::uint8_t(0xb0 | g), std::uint8_t(kCcFirst + k), std::uint8_t(v) };
+				port.write(m);
+			}
+		}
+	}
+
+	// The own MIDI port's thread: opens and closes the port as MIDI Port says, passes the controller changes it
+	// receives to the audio thread (port_in_), and with In+Out sends the grids' values every 20 ms. The audio
+	// thread never touches the port.
+	void port_loop()
+	{
+		std::unique_ptr<MidiPort> port;
+		int open = kPortOff, failed = kPortOff;
+		int fb_page[2] = { -1, -1 }, fb_val[2][16] = {};
+		auto next_fb = std::chrono::steady_clock::now();
+		while (!log_quit_.load())
+		{
+			const int want = getInt(kMidiPort);
+			if (want == kPortOff)
+				failed = kPortOff;   // a mode that would not open is tried again once it is picked again
+			if (want != open && (want == kPortOff || want != failed))
+			{
+				port.reset();
+				open = failed = kPortOff;
+				fb_page[0] = fb_page[1] = -1;
+				if (want != kPortOff)
+				{
+#if defined(__linux__)
+					auto s = std::make_unique<SeqPort>();
+					if (s->open(want == kPortInOut))
+						port = std::move(s);
+#elif defined(_WIN32)
+					port = std::make_unique<TestPort>(test_mu_, test_in_, test_out_);
+#endif
+					(port ? open : failed) = want;
+				}
+				port_state_.store(open);
+			}
+			if (!port)
+			{
+				std::this_thread::sleep_for(std::chrono::milliseconds(100));
+				continue;
+			}
+			port->wait(10);
+			std::uint8_t m[3];
+			for (int n = 0; n < int(kPortRing) && port->read(m); n++)
+			{
+				if ((m[0] & 0xf0) != 0xb0)
+					continue;
+				const std::uint32_t h = port_in_head_.load(std::memory_order_relaxed);
+				if (h - port_in_tail_.load(std::memory_order_acquire) >= kPortRing)
+					break;   // the audio thread is not running: drop
+				port_in_[h & (kPortRing - 1)] = std::uint32_t(m[0]) | std::uint32_t(m[1]) << 8 | std::uint32_t(m[2]) << 16;
+				port_in_head_.store(h + 1, std::memory_order_release);
+			}
+			const auto now = std::chrono::steady_clock::now();
+			if (open == kPortInOut && now >= next_fb)
+			{
+				feedback(*port, fb_page, fb_val);
+				next_fb = now + std::chrono::milliseconds(20);
+			}
+		}
+		port.reset();
+		port_state_.store(kPortOff);
+	}
+
+	// audio thread: what the own port received since the last block
+	void port_messages()
+	{
+		std::uint32_t t = port_in_tail_.load(std::memory_order_relaxed);
+		const std::uint32_t h = port_in_head_.load(std::memory_order_acquire);
+		for (; t != h; t++)
+		{
+			const std::uint32_t m = port_in_[t & (kPortRing - 1)];
+			mpc::MidiEvent ev;
+			ev.data[0] = std::uint8_t(m), ev.data[1] = std::uint8_t(m >> 8), ev.data[2] = std::uint8_t(m >> 16);
+			ev.size = 3;
+			log_midi(ev);   // shown in MIDI In 1-3 and the MIDI log like the track's MIDI
+			if (ev.controller() >= kCcFirst && ev.controller() <= kCcModeCc)
+				grid_cc(ev.channel() == 1 ? 1 : 0, ev.controller(), ev.controllerValue());
+		}
+		port_in_tail_.store(t, std::memory_order_release);
+	}
+
+	// PLAY > FOLLOW: Follow Ctrl k moved (screen, Q-Link, automation): control k of the followed page takes it
+	void follow_helpers_in()
+	{
+		const int p = getInt(kFollowPage);
+		if (helpers_fresh_ || p != follow_page_seen_)   // a new page: the helpers show it first
+			return;
+		for (int k = 0; k < 16; k++)
+		{
+			const int t = page_target(p, k);
+			const float h = get(kFollowCtl1 + k);
+			if (t < 0 || std::fabs(h - follow_written_[k]) < 1e-5f)
+				continue;
+			set(t, param(t).toPlain(std::clamp(h, 0.0f, 1.0f)));
+		}
+	}
+
+	// the helpers show the followed page's values, their labels its controls' (by page and model: Follow Name)
+	void follow_helpers_out()
+	{
+		const int p = std::clamp(getInt(kFollowPage), 0, kPageCount - 1);
+		follow_page_seen_ = p;
+		const int s = kPageModelSlot[p];
+		const int code = p * 8 + (s > 0 ? kp::prm::model_of(raw_of(osc_set_index()), s) : 0);
+		for (int k = 0; k < 16; k++)
+		{
+			const int t = page_target(p, k);
+			const float h = t >= 0 ? param(t).toNormalised(get(t)) : 0.0f;
+			if (std::fabs(h - get(kFollowCtl1 + k)) > 1e-5f)
+				set(kFollowCtl1 + k, h);
+			follow_written_[k] = h;
+			if (getInt(kFollowName1 + k) != code)
+				set(kFollowName1 + k, float(code));
+		}
 	}
 
 	void update_models()
@@ -1516,7 +1920,11 @@ private:
 		else if (ev.isController())
 		{
 			const int cc = ev.controller(), v = ev.controllerValue();
-			if (cc >= kCcFirst && cc <= kCcModeCc) page_cc(cc, v);   // the skin's pages (not the Prophecy's)
+			if (cc >= kCcFirst && cc <= kCcModeCc)   // the skin's pages (not the Prophecy's), grid A
+			{
+				if (cc >= kCcPage || !is_echo(cc, v))
+					grid_cc(0, cc, v);
+			}
 			else if (cc == 32) bank_ = v;   // 0 A, 1 B, 2.. the user programs (64 per bank)
 			else
 			{
@@ -1577,7 +1985,6 @@ private:
 	int host_program_ = -1;      // last host preset seen (MIDI program changes do not move it)
 	int bank_ = 0, mod_ = 0, transpose_ = 0;
 	int page_param_[kPageCount][16];   // kPageSlots as parameter indices (-1: empty)
-	int cc_page_ = 0;                  // the page CC 102-117 turn (CC 118); not saved: the controller sends it
 	int master_tune_ = -1000, dlyrev_ = -1, user_scale_[12] = { -1000, -1000, -1000, -1000, -1000, -1000,
 	                                                            -1000, -1000, -1000, -1000, -1000, -1000 };   // unsent
 	std::array<int, 128> user_scale2_ = make_unsent();
@@ -1604,6 +2011,22 @@ private:
 	double log_ppq_ = -1.0;
 	std::string log_path_;
 	std::thread log_thread_;
+	// the own MIDI port (port_loop): its thread, what it received (for the audio thread: a single-producer ring
+	// of status | d1 << 8 | d2 << 16), what it sent (so the MPC's echo of it is not taken as a turn: 1 << 31 |
+	// cc << 24 | value << 16 | the time in ms), and its state (0 closed, 1 In, 2 In+Out)
+	std::thread port_thread_;
+	static constexpr std::uint32_t kPortRing = 256;
+	std::array<std::uint32_t, kPortRing> port_in_{};
+	std::atomic<std::uint32_t> port_in_head_{ 0 }, port_in_tail_{ 0 };
+	std::array<std::atomic<std::uint32_t>, 64> echo_{};
+	std::uint32_t echo_next_ = 0;
+	std::atomic<int> port_state_{ 0 };
+	float follow_written_[16] = {};   // Follow Ctrl values as last set from their parameters
+	int follow_page_seen_ = -1;       // the page the Follow Ctrl helpers show
+#if defined(_WIN32)
+	std::mutex test_mu_;
+	std::deque<std::uint32_t> test_in_, test_out_;
+#endif
 
 public:
 	~Prophecy() override
@@ -1611,7 +2034,30 @@ public:
 		log_quit_.store(true);
 		if (log_thread_.joinable())
 			log_thread_.join();
+		if (port_thread_.joinable())
+			port_thread_.join();
 	}
+
+#if defined(_WIN32)
+	// plugin_test's way to the MIDI port (Windows test build): a message the port receives, the ones it sent
+	void test_port_in(std::uint32_t m)
+	{
+		std::lock_guard<std::mutex> lk(test_mu_);
+		test_in_.push_back(m);
+	}
+	int test_port_out(std::uint32_t *buf, int cap)
+	{
+		std::lock_guard<std::mutex> lk(test_mu_);
+		int n = 0;
+		for (; n < cap && !test_out_.empty(); n++)
+		{
+			buf[n] = test_out_.front();
+			test_out_.pop_front();
+		}
+		return n;
+	}
+	int test_port_state() const { return port_state_.load(); }
+#endif
 
 private:
 	double worst_load_ = 0, avg_load_ = 0;
@@ -1630,6 +2076,21 @@ VstIntPtr prophecy_dispatcher(AEffect *e, VstInt32 op, VstInt32 index, VstIntPtr
 {
 	if (op == effCanDo && ptr != nullptr && std::strcmp(static_cast<const char *>(ptr), "MPE") == 0)
 		return 1;
+#if defined(_WIN32)
+	if (op == effVendorSpecific && e != nullptr && e->object != nullptr &&
+	    (index == kTestPortIn || index == kTestPortOut || index == kTestPortState))
+	{
+		auto *p = static_cast<Prophecy *>(static_cast<mpc::Plugin *>(e->object));
+		if (index == kTestPortIn)
+		{
+			p->test_port_in(std::uint32_t(value));
+			return 1;
+		}
+		if (index == kTestPortOut)
+			return p->test_port_out(static_cast<std::uint32_t *>(ptr), int(value));
+		return p->test_port_state();
+	}
+#endif
 	return g_sdk_dispatcher(e, op, index, value, ptr, opt);
 }
 } // namespace

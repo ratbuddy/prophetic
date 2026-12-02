@@ -3,7 +3,9 @@
 // edits but keeps Volume, OSC Set loads the oscillator-model defaults and the model displays follow,
 // the arpeggiator latches, the Performance Editor knobs edit and restore, NRPN switches work, the
 // wheels sound like their MIDI messages, the MODEL pages edit, a project saved with a MODEL page
-// edit, a wheel position or by 0.1.x restores, and MIDI CC 102-118 turn the skin pages' controls.
+// edit, a wheel position or by 0.1.x restores, MIDI CC 102-119 turn the skin pages' controls (absolute
+// or relative), PLAY > FOLLOW follows them, and the own MIDI port (its Windows stand-in) works grid B and
+// sends values back.
 // Usage: plugin_test <path to the native plugin library>
 #include "mpc_vst2_abi.h"
 
@@ -733,10 +735,11 @@ int main(int argc, char **argv)
 		}
 		std::printf("     PERF control 7 (CC 108) at 0, 64, 127: Transpose %s, %s, %s\n", shown[0].c_str(), shown[1].c_str(), shown[2].c_str());
 		check(shown[0] == "-12" && shown[1] == "+0" && shown[2] == "+12", "a range around 0 has 0 at CC value 64");
+		a.midi(0xB0, 118, 19);   // EG/LFO > LFO1: control 12 is empty
+		a.run(0.05);
 		std::vector<float> before(size_t(a.e->numParams));
 		for (int i = 0; i < a.e->numParams; i++)
 			before[size_t(i)] = a.e->getParameter(a.e, i);
-		a.midi(0xB0, 118, 19);   // EG/LFO > LFO1: control 12 is empty
 		a.midi(0xB0, 113, 127);
 		a.run(0.05);
 		std::string changed;   // Engine Load and MIDI In 1-3 are readouts: they move by themselves
@@ -799,6 +802,107 @@ int main(int argc, char **argv)
 		b.disp(effSetChunk, 0, VstIntPtr(saved.size()), (void *)saved.data());
 		b.run(0.3);
 		check(b.display(mode) == "Rel 2s", "a project keeps CC Mode");
+	}
+	{
+		// PLAY > FOLLOW shows the page of the last control turned: the labels and values of its controls, which
+		// its helpers (Follow Ctrl 1-16) edit; on MODEL > OSC1 the active model's
+		Instance a(entry);
+		a.disp(effSetProgram, 0, 60);
+		a.run(0.3);
+		const int fp = a.param("Follow Page"), ga = a.param("Grid A Page"), fc1 = a.param("Follow Ctrl 1"), fc2 = a.param("Follow Ctrl 2");
+		const int fn1 = a.param("Follow Name 1"), fn2 = a.param("Follow Name 2"), cut = a.param("F1 Cutoff");
+		const std::string page0 = a.display(fp);
+		a.midi(0xB0, 118, 11);   // FILTER > FILTER1
+		a.run(0.02);
+		const std::string page1 = a.display(fp), grid1 = a.display(ga), name2 = a.display(fn2), val2 = a.display(fc2), cut1 = a.display(cut);
+		a.e->setParameter(a.e, fc2, 0.0f);   // FOLLOW's control 2: F1 Cutoff to 0
+		a.run(0.02);
+		const std::string cut2 = a.display(cut);
+		std::printf("     FOLLOW %s, CC 118 11 -> %s (Grid A Page %s): control 2 \"%s\" %s (F1 Cutoff %s); Follow Ctrl 2 to 0: F1 Cutoff %s\n",
+		            page0.c_str(), page1.c_str(), grid1.c_str(), name2.c_str(), val2.c_str(), cut1.c_str(), cut2.c_str());
+		check(page0 == "PERF" && page1 == "FILTER1" && grid1 == "FILTER1", "CC 118 sets Grid A Page, and FOLLOW shows that page");
+		check(name2 == "CUTOFF" && val2 == cut1 && cut2 == "0", "FOLLOW shows the page's labels and values, and its controls edit them");
+		a.e->setParameter(a.e, a.param("OSC Set"), 9 / 11.0f);   // 10 Brass
+		a.run(0.3);
+		a.midi(0xB0, 118, 7);    // MODEL > OSC1
+		a.run(0.02);
+		const int instr = a.param("O1B Instr");
+		const std::string name1 = a.display(fn1), val1 = a.display(fc1);
+		a.e->setParameter(a.e, fc1, 1.0f);
+		a.run(0.02);
+		std::printf("     FOLLOW %s (Brass): control 1 \"%s\" %s (O1B Instr %s); to the end: %s\n", a.display(fp).c_str(), name1.c_str(),
+		            val1.c_str(), a.display(instr).c_str(), a.display(instr).c_str());
+		check(name1 == "INSTRUMENT" && a.display(instr) == "Horn", "FOLLOW on MODEL > OSC1 shows and edits the active model's controls");
+		const auto saved = a.chunk();
+		Instance b(entry);
+		b.disp(effSetChunk, 0, VstIntPtr(saved.size()), (void *)saved.data());
+		b.run(0.3);
+		check(b.display(ga) == "MODEL OSC1" && b.display(fp) == "MODEL OSC1", "a project keeps Grid A Page and Follow Page");
+	}
+	{
+		// the own MIDI port (the Windows build's stand-in for the MPC's ALSA port: the same thread and logic):
+		// channel 2 turns grid B, In+Out sends the grids' values back, and the MPC's echo of them is ignored
+		const VstInt32 kIn = 0x4b50696e, kOut = 0x4b506f75, kState = 0x4b507374;
+		auto port_in = [&](Instance &x, int s, int d1, int d2) { x.disp(effVendorSpecific, kIn, VstIntPtr(s | d1 << 8 | d2 << 16)); };
+		auto port_out = [&](Instance &x) {
+			std::vector<std::uint32_t> v(1024);
+			const VstIntPtr n = x.disp(effVendorSpecific, kOut, 1024, v.data());
+			v.resize(size_t(n > 0 ? n : 0));
+			return v;
+		};
+		auto settle = [](int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); };
+		Instance a(entry);
+		a.disp(effSetProgram, 0, 0);
+		a.run(0.3);
+		const int port = a.param("MIDI Port"), ga = a.param("Grid A Page"), gb = a.param("Grid B Page"), fp = a.param("Follow Page");
+		const int cut = a.param("F1 Cutoff"), pk2 = a.param("Perf Knob 2");
+		a.e->setParameter(a.e, port, 1.0f);   // In+Out
+		int state = 0;
+		for (int i = 0; i < 300 && state != 2; i++)
+		{
+			settle(10);
+			state = int(a.disp(effVendorSpecific, kState));
+		}
+		settle(150);
+		int ch[2] = {};
+		for (std::uint32_t m : port_out(a))
+			if ((m & 0xfe) == 0xb0 && ((m >> 8) & 127) >= 102 && ((m >> 8) & 127) <= 117)
+				ch[m & 1]++;
+		std::printf("     MIDI Port %s: state %d, first values sent: %d on channel 1, %d on channel 2\n", a.display(port).c_str(), state, ch[0], ch[1]);
+		check(state == 2 && ch[0] == 16 && ch[1] == 16, "MIDI Port In+Out opens and sends both grids' 16 values (channels 1 and 2)");
+		const std::string c0 = a.display(cut), k0 = a.display(pk2);
+		port_in(a, 0xB1, 103, 127);   // grid B (channel 2) on FILTER1: control 2, F1 Cutoff, to the end
+		settle(50);
+		a.run(0.02);
+		const std::string c1 = a.display(cut), f1 = a.display(fp);
+		settle(80);
+		bool back = false;
+		for (std::uint32_t m : port_out(a))
+			back = back || m == (0xB1u | 103u << 8 | 127u << 16);
+		a.midi(0xB0, 103, 127);       // that value coming back into the track (grid A on PERF: Perf Knob 2)
+		a.run(0.02);
+		const std::string k1 = a.display(pk2);
+		a.midi(0xB0, 103, 40);        // a real turn
+		a.run(0.02);
+		const std::string k2 = a.display(pk2);
+		std::printf("     port channel 2 CC 103 127: F1 Cutoff %s -> %s, FOLLOW %s, sent back %s; track CC 103 127 (echo): Perf Knob 2 %s -> %s, then 40: %s\n",
+		            c0.c_str(), c1.c_str(), f1.c_str(), back ? "yes" : "no", k0.c_str(), k1.c_str(), k2.c_str());
+		check(c0 != "99" && c1 == "99" && f1 == "FILTER1", "the port's channel 2 turns grid B's page, and FOLLOW shows it");
+		check(back, "In+Out sends the changed value back on channel 2");
+		check(k0 != "127" && k1 == k0 && k2 == "40", "the echo of a value the port sent is ignored, a real turn is not");
+		port_in(a, 0xB0, 118, 13);    // channel 1 on the port: grid A to AMP > AMP
+		port_in(a, 0xB1, 118, 19);    // channel 2: grid B to EG/LFO > LFO1
+		settle(50);
+		a.run(0.02);
+		std::printf("     port CC 118 13 (channel 1), 19 (channel 2): Grid A Page %s, Grid B Page %s\n", a.display(ga).c_str(), a.display(gb).c_str());
+		check(a.display(ga) == "AMP" && a.display(gb) == "LFO1", "the port's CC 118 picks grid A's page on channel 1, grid B's on channel 2");
+		a.e->setParameter(a.e, port, 0.0f);
+		for (int i = 0; i < 300 && state != 0; i++)
+		{
+			settle(10);
+			state = int(a.disp(effVendorSpecific, kState));
+		}
+		check(state == 0, "MIDI Port Off closes the port");
 	}
 	std::printf("%s (%d failures)\n", fails ? "FAIL" : "PASS", fails);
 	return fails ? 1 : 0;
