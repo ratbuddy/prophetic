@@ -80,6 +80,7 @@ its 16 controls, row by row from the top left (CC 102-105 the top row, CC 114-11
 two such grids (32 encoders) works two pages at once: grid A through the track, grid B through Prophetic's own MIDI
 port (below). The table is `plugins/Prophecy/src/page_slots.inc`, written by `tools/gen_prophecy_skin.py` with the
 skin, so it always matches the screen. CC 118 numbers the pages of the sound; PLAY > MIDI and FOLLOW have none.
+A setup for the Intech EN16 (16 relative encoders, its pushes as the 8 keys): [EN16.md](EN16.md).
 
 | CC 118 | Page | CC 118 | Page | CC 118 | Page |
 |---|---|---|---|---|---|
