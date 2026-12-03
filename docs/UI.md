@@ -40,13 +40,21 @@ Moved off PERF: Portamento and OSC Set to OSC > VOICE (in place of the display-o
 parameters for the model pages' show/hide), Idle Sleep to MIX > MIXER beside Engine Load, Out Level (also on FX > REV/EQ),
 Transpose to PLAY > MIDI with Transpose Position (the MPC's own track Transpose does the same for any plugin).
 
-### Morph (plugin parameters 808-810: Morph, Capture, Morph To)
+### Morph (plugin parameters 808-811: Morph, Capture, Morph To, Save)
 
 Morph (0-100%, on PLAY > PERF and PLAY > MORPH) blends the sound you play (0%) toward the one Morph To names (100%).
 Your parameters stay as they are on the screen; the engine plays the blend. Morph To lists Capture 1-4, then every
 program (factory and `Content/User` SysEx). Capture (PLAY > MORPH) keeps the sound you play, its program and every
 edit, in the capture slot Morph To shows (with Morph To on a program: Capture 1, and Morph To moves there). Captures
 are saved with the project. The MPC's own presets (`.xpl`) cannot be targets: the plugin never sees those files.
+
+Save (PLAY > MORPH) writes the sound you play (your parameters, not Morph's blend) as a Prophecy Current Program
+dump, `Content/User/Prophetic_NNN.syx` in the plugin folder (the next free number; the switch then reads Saved NNN).
+Every instance of the plugin loaded after that lists it as a user program (a U number, after the factory programs) and as
+a Morph To target, so one program can be morphed into an edited copy of itself: load it, edit, Save, load it again,
+then set Morph To to the saved copy. The file holds the program's record with every value as you set it (name
+"Prophetic"), its Controller Assignment and Performance Editor data. The plugin only adds files: rename or remove
+them from a computer (the MPC's computer mode shows its drives).
 
 | Case | What the engine does |
 |---|---|
@@ -68,7 +76,9 @@ of an edit), at 0% the edits exactly, 50% between; the screen still shows the ed
 target: 0% equals program 0 exactly; 100% has program 1's spectrum (similarity 1.000, against 0.115 for program 0;
 not sample for sample, as the second engine's oscillators and LFOs start when Morph leaves 0); a sweep 0-100% over 101
 blocks while a note holds has no step between samples larger than the two sounds' own (0.165, against 0.212). Capture on
-a program target uses Capture 1; a project keeps the captures and Morph's value. Not yet heard on the MPC.
+a program target uses Capture 1; a project keeps the captures and Morph's value. Save after editing F1 Cutoff, F1 Reso
+and EG1 Atk Time: one new file, the switch reads Saved NNN, a new instance has one more program, and that program shows
+all 525 values as saved. Not yet heard on the MPC.
 
 ### Transpose
 

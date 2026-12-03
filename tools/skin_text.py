@@ -127,6 +127,7 @@ EXPLICIT = {
     "Transp Pos": ("TRANSPOSE POS", "Post-KBD: Transpose moves the notes Prophetic receives, before the arpeggiator. Pre-TG: it moves the sound engine instead. Both sound the same for single notes."),
     "Morph": ("MORPH", "Blends the sound you play toward Morph To's: 0% yours, 100% the target. Numbers glide; a different OSC Set plays on a second voice and the two crossfade."),
     "Morph To": ("MORPH TO", "What Morph blends toward: Capture 1-4 (sounds you kept with Capture; '-' when empty), then every program."),
+    "Save": ("SAVE", "Writes the sound you play as a Prophecy SysEx file, Content/User/Prophetic_NNN.syx: a user program (and Morph To target) from the next load."),
     "Capture": ("CAPTURE", "Keeps the sound you play (program and edits) in the capture slot Morph To shows (or Capture 1), with the project. Then edit and Morph back to it."),
     "Voices": ("VOICES", "How many notes can play at once. Each voice is a whole Prophecy engine, so more voices use more CPU."),
     "Porta SW": ("PORTAMENTO", "Portamento (glide between notes) on or off."),

@@ -49,6 +49,7 @@
 #include "arp.h"
 #include "poly.h"
 #include "synth.h"
+#include "sysex.h"
 
 #include <algorithm>
 #include <array>
@@ -384,7 +385,10 @@ public:
 	static constexpr int kMorph = kFollowName1 + 16;
 	static constexpr int kCapture = kMorph + 1;
 	static constexpr int kMorphTo = kCapture + 1;
-	static constexpr int kNumParams = kMorphTo + 1;
+	// Save (PLAY > MORPH, a button): the sound you play as a Prophecy SysEx file, Content/User/Prophetic_NNN.syx
+	// (a user program, and a Morph To target, the next time the plugin loads)
+	static constexpr int kSave = kMorphTo + 1;
+	static constexpr int kNumParams = kSave + 1;
 	static constexpr int kCaptures = 4;
 	struct Capture   // a capture slot: the program it was made on (-1: empty) and every program parameter's raw value
 	{
@@ -677,6 +681,7 @@ public:
 		}
 		// Morph To: Capture 1-4, then the programs (their count is known now); the last parameter
 		addParam(mpc::intParam("morph_to", "Morph To", 0, kCaptures + std::max(0, synth_.program_count()) - 1, 0));
+		addParam(mpc::boolParam("save", "Save", false));
 		if (numParams() != kNumParams)   // the index constants above must match the declarations
 			std::fprintf(stderr, "KP Sim Prophetic: %d parameters declared, %d expected\n", numParams(), kNumParams);
 		// the threads read parameters: started once all are declared
@@ -738,6 +743,17 @@ public:
 			const int m = os < 0 ? 0 : kp::prm::model_of(os, s + 1);
 			const int t = m > 0 && m < 8 ? helper_target_[s][m][k] : -1;
 			out = t >= 0 ? kp::prm::text(kp::prm::kDefs[t], raw_of(t)) : "-";
+			return true;
+		}
+		if (index == kSave)   // the last file written (the button comes back up by itself)
+		{
+			const int n = saved_number_.load();
+			char b[24] = "Save";
+			if (n > 0)
+				std::snprintf(b, sizeof b, "Saved %03d", n);
+			else if (n < 0)
+				std::snprintf(b, sizeof b, "Not saved");
+			out = b;
 			return true;
 		}
 		if (index == kMorph)
@@ -1258,9 +1274,68 @@ private:
 		return glide(raw_of(i), target_raw_[size_t(i)], morph_m_);
 	}
 
+	// Save: the sound you play as a 535-byte Prophecy program dump (Parameter Guide 2-4): the loaded program's
+	// dump, every parameter's value in the record (OSC Set first: the oscillator models share their slot's
+	// bytes, so only the active models' parameters are written), the program's Controller Assignment and
+	// Performance Editor data as edited, and the name "Prophetic". Into save_buf_ for the log thread.
+	void save_program()
+	{
+		if (save_pending_.load(std::memory_order_acquire) || applied_program_ < 0)
+			return;   // the last one is still being written
+		auto &d = save_buf_;
+		if (!synth_.program_dump(applied_program_, d.data()))
+			return;
+		kp::prm::Record r{};
+		std::memcpy(r.data(), d.data(), r.size());
+		const int os = osc_set_index();
+		kp::prm::put(r, kp::prm::kDefs[os], raw_of(os));
+		for (int i = 0; i < kp::prm::kCount; i++)
+			if (i != os && kp::prm::active(r, kp::prm::kDefs[i]))
+				kp::prm::put(r, kp::prm::kDefs[i], raw_of(i));
+		static const char name[16] = { 'P', 'r', 'o', 'p', 'h', 'e', 't', 'i', 'c', ' ', ' ', ' ', ' ', ' ', ' ', ' ' };
+		std::memcpy(r.data(), name, 16);
+		std::memcpy(d.data(), r.data(), r.size());
+		for (int o = kp::Synth::kExtraFirst; o <= kp::Synth::kExtraLast; o++)
+			d[size_t(o)] = std::uint8_t(synth_.program_extra(o));
+		save_pending_.store(true, std::memory_order_release);
+	}
+
+	// the log thread: the dump as a Current Program Data Dump file, the next free Content/User/Prophetic_NNN.syx
+	void write_saved_program()
+	{
+		namespace fs = std::filesystem;
+		const fs::path dir = fs::path(mpc::contentFolder()) / "User";
+		std::error_code ec;
+		fs::create_directories(dir, ec);
+		const auto m = kp::syx::current_program_dump(save_buf_.data());
+		for (int n = 1; n <= 999; n++)
+		{
+			char file[32];
+			std::snprintf(file, sizeof file, "Prophetic_%03d.syx", n);
+			const fs::path path = dir / file;
+			if (fs::exists(path, ec))
+				continue;
+			if (std::FILE *f = std::fopen(path.string().c_str(), "wb"))
+			{
+				const bool ok = std::fwrite(m.data(), 1, m.size(), f) == m.size();
+				std::fclose(f);
+				saved_number_.store(ok ? n : -1);
+			}
+			else
+				saved_number_.store(-1);
+			break;
+		}
+		save_pending_.store(false, std::memory_order_release);
+	}
+
 	// Morph, each block before the edits go out: Capture, the target, the second layer and its gains
 	void morph_update()
 	{
+		if (getBool(kSave))   // a press: the sound you play into a SysEx file (written by the log thread)
+		{
+			set(kSave, 0.0f);
+			save_program();
+		}
 		const int os = osc_set_index();
 		if (getBool(kCapture))   // the sound you play into the capture slot Morph To shows (a program: Capture 1)
 		{
@@ -2124,6 +2199,8 @@ private:
 		while (!log_quit_.load())
 		{
 			std::this_thread::sleep_for(std::chrono::milliseconds(200));
+			if (save_pending_.load(std::memory_order_acquire))   // Save (save_program): the file is written here
+				write_saved_program();
 			const std::uint32_t h = log_head_.load(std::memory_order_acquire);
 			const std::uint32_t s = pub_seq_.load(std::memory_order_acquire);
 			const bool load_line = s != seq && log_on_.load(std::memory_order_relaxed);
@@ -2328,6 +2405,11 @@ private:
 	float morph_m_ = 0.0f;
 	bool morph_same_set_ = true;
 	std::array<std::uint8_t, 128> note_vel_{};   // the velocity each held note started with (the second layer's)
+	// Save: the dump the audio thread built, waiting for the log thread; the number of the last file written
+	// (0 none yet, -1 it could not be written)
+	std::array<std::uint8_t, kp::syx::kProgramBytes> save_buf_{};
+	std::atomic<bool> save_pending_{ false };
+	std::atomic<int> saved_number_{ 0 };
 	std::array<std::atomic<std::uint32_t>, 3> midi_log_{};   // status | d1 << 8 | d2 << 16 | size << 24
 	int midi_count_ = 0;
 	static constexpr std::uint32_t kLogRing = 8192;

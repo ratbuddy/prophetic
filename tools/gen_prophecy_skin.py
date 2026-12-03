@@ -91,7 +91,7 @@ MIDI_PAGE = ["Grid A Page", "Grid B Page", "CC Mode", "MIDI Port",
              "MIDI In 1", "MIDI In 2", "MIDI In 3", "MIDI Log",
              "Follow Page", "Transpose", "Transp Pos", None,
              None, None, None, None]
-MORPH_PAGE = ["Morph", "Morph To", "Capture", None] + [None] * 12
+MORPH_PAGE = ["Morph", "Morph To", "Capture", "Save"] + [None] * 12
 REMOTE = ("MORPH", "MIDI", "FOLLOW")   # Morph and the controllers' pages: not reachable by CC 118 (the numbers stay)
 NEW_TEXT = {
     "Wheel 1": ("WHEEL 1", "Sends what the program assigns to Wheel 1: pitch bend in every factory program. It does not spring back to the centre."),

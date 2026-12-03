@@ -18,6 +18,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -1217,6 +1218,61 @@ int main(int argc, char **argv)
 		check(shown == "F0 7D 01 ..", "SysEx from the track reaches the plugin and shows in MIDI In 1");
 		check(small != std::string::npos && kept == 512 && cc != std::string::npos && cc > cut,
 		      "the MIDI log writes SysEx whole (a long one: 512 bytes and its length) and the messages after it");
+	}
+	{
+		// Save (PLAY > MORPH): the sound you play as Content/User/Prophetic_NNN.syx (the staged plugin folder's, two
+		// levels up from build/native); a new instance loads it as a user program with every value as saved
+		namespace fs = std::filesystem;
+		const fs::path user = "../../Content/User";
+		auto files = [&] {
+			int n = 0;
+			std::error_code ec;
+			if (fs::exists(user, ec))
+				for (const auto &f : fs::directory_iterator(user, ec))
+					if (f.path().filename().string().rfind("Prophetic_", 0) == 0)
+						n++;
+			return n;
+		};
+		Instance a(entry);
+		a.disp(effSetProgram, 0, 0);
+		a.run(0.3);
+		const int had = files(), programs = a.e->numPrograms, save = a.param("Save");
+		const int first = a.param("Volume") + 2;
+		a.e->setParameter(a.e, a.param("F1 Cutoff"), 0.2f);
+		a.e->setParameter(a.e, a.param("F1 Reso"), 0.8f);
+		a.e->setParameter(a.e, a.param("EG1 Atk Time"), 0.6f);
+		a.run(0.05);
+		a.e->setParameter(a.e, save, 1.0f);
+		a.run(0.05);
+		for (int i = 0; i < 300 && files() != had + 1; i++)
+			std::this_thread::sleep_for(std::chrono::milliseconds(10));
+		const std::string shown = a.display(save);
+		Instance b(entry);
+		const int now = b.e->numPrograms;
+		b.disp(effSetProgram, 0, now - 1);
+		b.run(0.3);
+		int differ = 0;
+		std::string which;
+		for (int i = 0; i < 525; i++)   // as shown: a holds the host's 0.2, b the whole Prophecy value it was saved as
+			if (a.display(first + i) != b.display(first + i))
+			{
+				differ++;
+				char nm[64] = {};
+				a.disp(effGetParamName, first + i, 0, nm);
+				if (differ <= 5)
+					which += std::string(" ") + nm;
+			}
+		auto both = [&](const char *n) { return std::string(n) + " " + a.display(a.param(n)) + "/" + b.display(a.param(n)); };
+		std::printf("     Save: files %d -> %d, Save shows \"%s\"; a new instance has %d programs (was %d); the last one differs from the saved sound in %d of 525 parameters%s (%s, %s, %s)\n",
+		            had, files(), shown.c_str(), now, programs, differ, which.c_str(), both("F1 Cutoff").c_str(), both("F1 Reso").c_str(),
+		            both("EG1 Atk Time").c_str());
+		check(files() == had + 1 && shown.rfind("Saved ", 0) == 0 && now == programs + 1 && differ == 0,
+		      "Save writes a SysEx file that loads back as a user program with the same values");
+		if (shown.rfind("Saved ", 0) == 0)   // the test's own file, so the staged folder ships no test programs
+		{
+			std::error_code ec;
+			fs::remove(user / ("Prophetic_" + shown.substr(6) + ".syx"), ec);
+		}
 	}
 	std::printf("%s (%d failures)\n", fails ? "FAIL" : "PASS", fails);
 	return fails ? 1 : 0;
