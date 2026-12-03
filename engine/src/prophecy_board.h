@@ -51,11 +51,11 @@ public:
 	void stream_update(int d);
 	// Finish the frame's programs and advance one frame. Returns DAC L/R as signed 24-bit.
 	void frame(std::int32_t &left, std::int32_t &right);
-	// The same with another board's oscillators blended in (Morph): DSP1's four outputs (OSC1, OSC2, sub,
-	// noise in every OSC Set, measured; the mixer is on DSP2) go to DSP2 as ga[k] x this board's +
-	// gb[k] x other's, and other's DSP1 gets this board's feedback, as one board with two oscillator
-	// sections. other's DSP2 and DSP3 run on its own DSP1 (so its coefficient updates keep moving), unheard.
-	void frame_blend(ProphecyBoard &other, const float ga[4], const float gb[4], std::int32_t &left, std::int32_t &right);
+	// Two boards sharing their oscillators (Morph): DSP1's four outputs (OSC1, OSC2, sub, noise in every OSC
+	// Set, measured; the mixer is on DSP2) are blended, ga[k] x this board's + gb[k] x other's, and that one
+	// blend goes to both boards' DSP2 (their filters and effects, each with its own settings; each DSP1 keeps
+	// its own board's feedback). out: this board's DAC L/R, then other's, signed 24-bit.
+	void frame_blend(ProphecyBoard &other, const float ga[4], const float gb[4], std::int32_t out[4]);
 
 	const std::array<std::uint32_t, 4> &inputs(int d) const;   // last frame inputs per DSP
 	const std::array<std::uint32_t, 4> &outputs(int d) const;  // last frame outputs per DSP

@@ -58,19 +58,25 @@ them from a computer (the MPC's computer mode shows its drives).
 
 | Case | What the engine does |
 |---|---|
-| Same OSC Set (the same oscillator models) | one engine: every number glides (yours + (target - yours) x Morph), the models' parameters included; the choices (filter types, sources, waves) switch at 50%. No extra CPU |
-| Different OSC Set | one sound with two oscillator sections: a second engine (a loaded but idle voice, so no extra memory or load time) runs the target's oscillators, and its oscillator DSP's outputs are blended into your engine's mixer, filters, amps and effects, which run once for both. Its own filters and effects are unheard. Started when Morph leaves 0, its oscillators faded out over 20 ms at 0. Costs one engine per voice while Morph is above 0 |
-| Different OSC Set, Voices above 4 | no spare voices: one engine; the numbers glide, the choices switch at 50%, your models stay (the models' parameters glide where both sounds have the same model in a slot) |
+| Only numbers differ (the same OSC Set, the same chain switches) | one engine: every number glides (yours + (target - yours) x Morph), the models' parameters included; the oscillator and LFO switches (if any differ) switch at 50%. No extra CPU |
+| A different OSC Set, or a chain switch differing | a second engine (a loaded but idle voice, so no extra memory or load time) runs the target. The two share one blend of their oscillators (below); each takes it through its own mixer, wave shapers, filters, amps and effects, with the same gliding numbers and its own chain switches; with a chain switch differing the two outputs crossfade linearly (yours x (1 - Morph) + the target's x Morph: the two chains take the same signal), else yours alone is heard. Started when Morph leaves 0, faded out over 20 ms at 0. Costs one engine per voice while Morph is above 0 |
+| No spare voice (Voices above 4) | one engine: the numbers glide, every switch switches at 50%, your models stay (the models' parameters glide where both sounds have the same model in a slot) |
 
-With a different OSC Set, per oscillator output (the oscillator DSP's four outputs into the filter DSP are OSC1, OSC2,
-sub and noise in all 12 OSC Sets, measured; the mixer levels act on the filter DSP, not on them):
+Switches, by what they reach (measured on programs 0 and 21: each moved alone, DSP1's outputs compared sample for sample):
+
+| Switches | Where | Morph |
+|---|---|---|
+| Chain: the mixer's, wave shapers', filters' (types, routing, sources), amps', distortion / wah's, delay / reverb's (effect type included), EQ / pan's | the filter and effects DSPs only (DlyRev Sel, switched, only shifts the oscillators' phase) | each engine keeps its own; the output crossfade blends them, so a filter or effect type fades from yours to the target's |
+| Oscillator: OSC1 / OSC2 pitch LFO and modulation selects, Sub Source and Wave, the LFOs' wave, mode and sources, the bend steps (and the rest of VOICE, LFO, BEND) | the oscillator DSP | switch at 50% in your engine, whose oscillators both chains hear, so that at 100% they are the target's; the target's engine keeps its own |
+
+The shared oscillator blend, per output of the oscillator DSP (its four outputs into the filter DSP are OSC1, OSC2, sub
+and noise in all 12 OSC Sets, measured; the mixer levels act on the filter DSP, not on them):
 
 | Output | Blend |
 |---|---|
-| OSC1, OSC2: different models in that slot | yours x cos + the target's x sin of Morph x 90 degrees (equal power: two different oscillators), ramped over each block. Each keeps its model's own parameters the whole way: a setting only one model has has nothing to slide toward, so that oscillator's level is what changes (-36 dB at 1%, -16 dB at 10%, -8 dB at 25%, -3 dB at 50%; at 100% the target's alone). The numbers both have (pitch, LFO amounts) glide in both; the OSC1 / OSC2 choices (pitch LFO select) switch at 50% in your engine, the target's keeps its own |
-| OSC1, OSC2: the same model in that slot | yours only, its parameters gliding toward the target's |
-| Sub, noise | yours only, gliding (two copies of one generator would partly cancel or beat): at 100% your engine has every value but its models' the target's, and its sub equals the target's own sample for sample (all but up to 44 of 48,000 frames for programs 0 -> 1, 1 -> 0, 0 -> 5), its noise (random) at the target's level within 0.2% (`poly_test`) |
-| Everything after the oscillators (mixer, wave shapers, filters, amps, envelopes, LFOs, effects) | one chain: numbers glide, choices switch at 50% |
+| OSC1, OSC2: different models in that slot | yours x cos + the target's x sin of Morph x 90 degrees (equal power: two different oscillators), ramped over each block. Each keeps its model's own parameters the whole way: a setting only one model has has nothing to slide toward, so that oscillator's level is what changes (-36 dB at 1%, -16 dB at 10%, -8 dB at 25%, -3 dB at 50%; at 100% the target's alone). The numbers both have (pitch, LFO amounts) glide in both |
+| OSC1, OSC2: the same model in that slot | yours only, its parameters gliding toward the target's. Two copies would not do: the oscillators run free, so the target engine's (started later) has another phase, and the two would comb (measured: the same program on two engines started 1001 frames apart, note on together: the OSC outputs differ by 0.45 to 1.7 times their own level, the sub not at all) |
+| Sub, noise | yours only, gliding: at 100% your engine has every value but its models' the target's, and its sub equals the target's own sample for sample (all but up to 44 of 48,000 frames for programs 0 -> 1, 1 -> 0, 0 -> 5), its noise (random) at the target's level within 0.2% (`poly_test`) |
 
 The second engine starts with the target's program (and a capture's edits), what is not part of a program as the
 voices you play have it (transpose, tuning, user scales, delay/reverb, knob assignments, Controller Assignment,
@@ -85,13 +91,16 @@ edits set back by hand (both differ from the untouched program by up to 0.05 of 
 of an edit), at 0% the edits exactly, 50% between; the screen still shows the edits. Program 1 (another OSC Set) as the
 target: 0% equals program 0 exactly; 100% has program 1's spectrum (similarity 1.000, against 0.115 for program 0;
 not sample for sample, as the second engine's oscillators and LFOs start when Morph leaves 0); a sweep 0-100% over 101
-blocks while a note holds has no step between samples larger than the two sounds' own (0.177, against 0.212). Capture on
+blocks while a note holds has no step between samples larger than the two sounds' own (0.13, against 0.212). F1 Type
+edited after Capture (the same OSC Set): Morph changes the output by 0.007693 from 40% to 42% and by 0.007693 from 49%
+to 51% (no step at 50%). Capture on
 a program target uses Capture 1; a project keeps the captures and Morph's value. Save after editing F1 Cutoff, F1 Reso
 and EG1 Atk Time: one new file, the switch reads Saved NNN, a new instance has one more program, and that program shows
 all 525 values as saved. `poly_test` (voice 0 program 0, its second layer program 1): lane gains 1 / 0 give voice 0's
 output sample for sample; at 0 / 1 voice 1's oscillators sound through voice 0's mixer (with voice 0's mixer levels and
-their modulation at 0, the output is voice 0's alone with its mixer at 0, sample for sample); one voice with the layer
-costs 12.0% of one core on the PC against 6.1% without. Not yet heard on the MPC.
+their modulation at 0, the output is voice 0's alone with its mixer at 0, sample for sample); both voices program 0,
+voice 1 with another F1 Type, outputs 0.5 / 0.5: the mean of program 0 alone with each F1 Type, sample for sample; one
+voice with the layer costs 12-14% of one core on the PC (four runs) against 6.1% without. Not yet heard on the MPC.
 
 ### Transpose
 

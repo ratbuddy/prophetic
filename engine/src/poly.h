@@ -60,18 +60,19 @@ public:
 
 	// A second layer (Morph): voices voices()..2*voices()-1 play the same notes as voices 0..voices()-1
 	// (and every broadcast not scoped by only()), with a program and edits of their own. Voice k and
-	// voice k + voices() render as one sound: the second one's oscillators (DSP1's four outputs: OSC1,
-	// OSC2, sub, noise) blended into the first one's mixer, filters and effects, lane by lane with
-	// gains of their own (set_layer_gains: a's and b's per lane; ramped over a block). Needs 2*voices()
-	// loaded voices; set_layer(true) returns false otherwise. Off: the second layer's notes are released
-	// and its oscillators fade out over kFadeFrames. set_voices turns it off. The caller brings the
-	// second layer up to date (only(voices(), 2*voices()): program, edits, global settings;
-	// match_controllers; layer_note_on for the keys held).
+	// voice k + voices() render as one sound (Synth::render_blend): their oscillators (DSP1's four outputs:
+	// OSC1, OSC2, sub, noise) blended lane by lane into one signal that both engines' mixers, filters and
+	// effects take, each with its own settings, and the two outputs mixed. set_layer_gains: a's and b's
+	// gains per lane, then for the outputs (5 each; ramped over a block). Needs 2*voices() loaded voices;
+	// set_layer(true) returns false otherwise. Off: the second layer's notes are released and it fades
+	// out over kFadeFrames. set_voices turns it off. The caller brings the second layer up to date
+	// (only(voices(), 2*voices()): program, edits, global settings; match_controllers; layer_note_on for
+	// the keys held).
 	bool set_layer(bool on);
 	bool layer() const { return layer_; }
-	void set_layer_gains(const float a[4], const float b[4])
+	void set_layer_gains(const float a[5], const float b[5])
 	{
-		for (int k = 0; k < 4; k++)
+		for (int k = 0; k < 5; k++)
 			gain_target_[0][size_t(k)] = a[k], gain_target_[1][size_t(k)] = b[k];
 	}
 	void layer_note_on(int note, int velocity);   // the second layer only: a key already held in the first
@@ -138,9 +139,9 @@ private:
 	int voices_ = 1;
 	int from_ = 0, to_ = 1;                       // only / only_from: the voices broadcasts reach
 	bool layer_ = false;                          // the second layer (Morph) is on
-	// the layers' lane gains (OSC1, OSC2, sub, noise), now and the targets; the second layer's oscillators
-	// fading out (frames left) after set_layer(false)
-	std::array<std::array<float, 4>, 2> gain_{ { { 1.0f, 1.0f, 1.0f, 1.0f }, { 0.0f, 0.0f, 0.0f, 0.0f } } }, gain_target_ = gain_;
+	// the layers' gains (lanes OSC1, OSC2, sub, noise, then the outputs), now and the targets; the second
+	// layer fading out (frames left) after set_layer(false)
+	std::array<std::array<float, 5>, 2> gain_{ { { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f }, { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f } } }, gain_target_ = gain_;
 	int blend_fade_ = 0;
 	void render_layered(float *left, float *right, int n);
 	std::array<int, kMaxVoices> fade_{};          // frames of fade-out left (voices dropped)

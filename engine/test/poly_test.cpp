@@ -292,7 +292,7 @@ int main(int argc, char **argv)
 					for (const char *m : mix)
 						p.set_param(idx(m), 0);
 				p.only_from(0);
-				const float a[4] = { ga, ga, ga, ga }, b[4] = { gb, gb, gb, gb };
+				const float a[5] = { ga, ga, ga, ga, 1 }, b[5] = { gb, gb, gb, gb, 0 };   // voice 0's filters and effects heard
 				p.set_layer_gains(a, b);
 			}
 			run(50, false);
@@ -316,6 +316,54 @@ int main(int argc, char **argv)
 		      "Morph layer, lane gains 0 / 1: voice 1's oscillators sound through voice 0's mixer (at 0: voice 0 alone, sample for sample), not its own");
 		// Morph 100% plays the sub and noise from voice 0, with every value but its models' the target's: they are
 		// the target's own (the sub sample for sample but for a few frames; the noise, random, at the same level)
+		{
+			// a chain switch blends: both voices program 0 (the layer on before anything renders, so they run in
+			// step), voice 1 with another F1 Type; the oscillators voice 0's, the outputs 0.5 / 0.5: the output is
+			// the mean of program 0 alone with each F1 Type, sample for sample (but float rounding)
+			const int ft = idx("F1 Type");
+			auto pp = std::make_unique<kp::PolySynth>();
+			pp->load(argv[1], err);
+			pp->load_all();
+			kp::PolySynth &p = *pp;
+			p.set_layer(true);
+			const float a[5] = { 1, 1, 1, 1, 0.5f }, b[5] = { 0, 0, 0, 0, 0.5f };
+			p.set_layer_gains(a, b);
+			kp::Synth x, y;
+			x.load(argv[1], err);
+			y.load(argv[1], err);
+			p.program(0);
+			x.program(0);
+			y.program(0);
+			const int t0 = p.param(ft), t1 = t0 == kp::prm::kDefs[ft].lo ? kp::prm::kDefs[ft].hi : kp::prm::kDefs[ft].lo;
+			p.only(1, 2);
+			p.set_param(ft, t1);
+			p.only_from(0);
+			y.set_param(ft, t1);
+			float l[kBlock], r[kBlock], xl[kBlock], xr[kBlock], yl[kBlock], yr[kBlock];
+			double err_max = 0, xy = 0, e = 0;
+			for (int blk = 0; blk < 140; blk++)
+			{
+				if (blk == 100)
+				{
+					p.note_on(60, 100);
+					x.note_on(60, 100);
+					y.note_on(60, 100);
+				}
+				p.render(l, r, kBlock);
+				x.render(xl, xr, kBlock);
+				y.render(yl, yr, kBlock);
+				for (int i = 0; blk >= 100 && i < kBlock; i++)
+				{
+					const double ml = 0.5 * (double(xl[i]) + double(yl[i])), mr = 0.5 * (double(xr[i]) + double(yr[i]));
+					err_max = std::max(err_max, std::max(std::fabs(double(l[i]) - ml), std::fabs(double(r[i]) - mr)));
+					xy += (double(xl[i]) - double(yl[i])) * (double(xl[i]) - double(yl[i]));
+					e += double(xl[i]) * xl[i];
+				}
+			}
+			std::printf("     F1 Type %d / %d at 0.5 / 0.5: largest difference from the mean of the two %.2e (the two differ by %.3f of the first's rms)\n",
+			            t0, t1, err_max, std::sqrt(xy / e));
+			check(err_max < 1e-6 && xy > 1e-3 * e, "Morph layer, outputs 0.5 / 0.5: a chain switch (F1 Type) blends, the mean of each setting alone");
+		}
 		for (auto [pa, pb] : { std::pair<int, int>{ 0, 1 }, { 1, 0 }, { 0, 5 } })
 		{
 			kp::Synth a, b;
@@ -380,7 +428,7 @@ int main(int argc, char **argv)
 			pp->only(1, 2);
 			pp->program(1);
 			pp->only_from(0);
-			const float a[4] = { 0.7071068f, 0.7071068f, 1, 1 }, b[4] = { 0.7071068f, 0.7071068f, 0, 0 };
+			const float a[5] = { 0.7071068f, 0.7071068f, 1, 1, 0.5f }, b[5] = { 0.7071068f, 0.7071068f, 0, 0, 0.5f };
 			pp->set_layer_gains(a, b);
 			for (int b2 = 0; b2 < 60; b2++) pp->render(l, r, kBlock);
 			pp->note_on(48, 100);

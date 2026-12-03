@@ -263,21 +263,21 @@ void ProphecyBoard::frame(std::int32_t &left, std::int32_t &right)
 	right = sext24(m->out[2][1]);
 }
 
-void ProphecyBoard::frame_blend(ProphecyBoard &other, const float ga[4], const float gb[4], std::int32_t &left, std::int32_t &right)
+void ProphecyBoard::frame_blend(ProphecyBoard &other, const float ga[4], const float gb[4], std::int32_t out[4])
 {
 	other.finish(0);
-	other.m->feedback = m->feedback;   // the shared chain's feedback into both oscillator sections
 	other.stream_update(0);
 	finish(0);
 	stream_update(0);
 	auto &o = m->out[0];
-	const auto &p = other.m->out[0];
+	auto &p = other.m->out[0];
 	for (int k = 0; k < 4; k++)
 	{
 		float v = ga[k] * float(sext24(o[k])) + gb[k] * float(sext24(p[k]));
 		v = v > 8388607.0f ? 8388607.0f : (v < -8388608.0f ? -8388608.0f : v);
 		o[k] = u32(s32(std::lrint(v))) & 0x00ffffffU;
 	}
+	p = o;   // both filter DSPs hear the one blend
 	for (int d = 1; d < 3; d++)
 	{
 		finish(d);
@@ -285,8 +285,10 @@ void ProphecyBoard::frame_blend(ProphecyBoard &other, const float ga[4], const f
 		other.finish(d);
 		other.stream_update(d);
 	}
-	left = sext24(m->out[2][0]);
-	right = sext24(m->out[2][1]);
+	out[0] = sext24(m->out[2][0]);
+	out[1] = sext24(m->out[2][1]);
+	out[2] = sext24(other.m->out[2][0]);
+	out[3] = sext24(other.m->out[2][1]);
 }
 
 } // namespace kp

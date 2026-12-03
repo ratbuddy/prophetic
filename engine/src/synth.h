@@ -144,12 +144,13 @@ public:
 
 	// Audio thread: render n frames of 48 kHz stereo (float, roughly -1..1).
 	void render(float *left, float *right, int n);
-	// Morph's oscillator blend (PolySynth's second layer): a and b run frame by frame together, a's board
-	// taking b's oscillators (ProphecyBoard::frame_blend) at lane gains moving linearly from ga0 / gb0 to
-	// ga1 / gb1 over the n frames. The output is a's (b's own filters and effects are unheard). They wake
-	// and sleep together, on a's output and both engines' keys and messages. Audio thread.
-	static void render_blend(Synth &a, Synth &b, const float ga0[4], const float gb0[4], const float ga1[4],
-	                         const float gb1[4], float *left, float *right, int n);
+	// Morph's blend (PolySynth's second layer): a and b run frame by frame together, sharing one blend of
+	// their oscillators (ProphecyBoard::frame_blend: lanes 0-3, OSC1, OSC2, sub, noise, at a's gain g*[k] and
+	// b's) in both boards' filters and effects; the output is a's x ga[4] + b's x gb[4]. Gains move linearly
+	// from ga0 / gb0 to ga1 / gb1 over the n frames (5 each). They wake and sleep together, on the output
+	// and both engines' keys and messages. Audio thread.
+	static void render_blend(Synth &a, Synth &b, const float ga0[5], const float gb0[5], const float ga1[5],
+	                         const float gb1[5], float *left, float *right, int n);
 
 	// Idle sleep (off by default; the tests compare continuous runs): after kSleepFrames of output
 	// below -120 dBFS with no key held and nothing waiting for the H8, the whole engine (H8 and the

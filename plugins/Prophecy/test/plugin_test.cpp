@@ -896,6 +896,35 @@ int main(int argc, char **argv)
 		check(shown_to == "Capture 1" && shown_cut == edits_cut, "Capture keeps the sound in Capture 1 and Morph To shows it; Morph leaves your settings as they are");
 		check(peak(op) > 1e-3 && o1 == ou && o0 == oe, "the same OSC Set: Morph 100% plays the captured sound (as setting it back by hand does), 0% yours, sample for sample");
 		check(diff(oh, o0) > 1e-3 && diff(oh, o1) > 1e-3, "Morph 50% is between the two");
+		{
+			// 1b. the same OSC Set with a chain switch differing (F1 Type): a second voice runs the captured sound's
+			// filters and effects on the same oscillators and the two outputs crossfade, so the switch blends: Morph
+			// changes the sound as much from 49% to 51% as from 40% to 42% (switched at 50%, it would jump there)
+			const int ftype = probe.param("F1 Type");
+			auto typed = [&](Instance &x, int m) {
+				x.disp(effSetProgram, 0, 0);
+				x.run(0.3);
+				x.e->setParameter(x.e, capture, 1.0f);
+				x.run(0.05);
+				x.e->setParameter(x.e, ftype, x.e->getParameter(x.e, ftype) < 0.5f ? 1.0f : 0.0f);
+				x.run(0.05);
+				x.e->setParameter(x.e, morph, float(m) / 100.0f);
+				x.run(0.5);
+			};
+			Instance m40(entry), m42(entry), m49(entry), m51(entry), m0(entry);
+			loaded({ &m40, &m42, &m49, &m51, &m0 });
+			typed(m40, 40);
+			typed(m42, 42);
+			typed(m49, 49);
+			typed(m51, 51);
+			typed(m0, 0);
+			const std::string shown = m51.display(ftype);
+			const auto q40 = note_out(m40), q42 = note_out(m42), q49 = note_out(m49), q51 = note_out(m51), q0 = note_out(m0);
+			const double d0 = diff(q40, q42), d1 = diff(q49, q51);
+			std::printf("     F1 Type edited (shows %s), Morph toward the capture: 40 -> 42%% changes the output by %.4g, 49 -> 51%% by %.4g; 0%% vs 51%%: %.4g\n",
+			            shown.c_str(), d0, d1, diff(q0, q51));
+			check(d0 > 1e-4 && d1 < 1.5 * d0, "a chain switch (F1 Type) blends across Morph: no step at 50%");
+		}
 		// 2. a different OSC Set: a second voice plays the target and the two crossfade
 		probe.disp(effSetProgram, 0, 0);
 		probe.run(0.05);

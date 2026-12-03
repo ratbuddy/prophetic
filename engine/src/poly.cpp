@@ -348,23 +348,23 @@ void PolySynth::render(float *left, float *right, int n)
 	}
 }
 
-// Two layers (Morph): each voice and the one mirroring it render as one sound (Synth::render_blend: the second
-// one's oscillators blended into the first one's filters and effects), the lane gains moving linearly from
+// Two layers (Morph): each voice and the one mirroring it render as one sound (Synth::render_blend: one blend
+// of their oscillators through both one's filters and effects, mixed), the gains moving linearly from
 // where they were to their targets over these n frames (no zipper noise as Morph turns), or, the layer off,
 // to (1, 0) over the fade's frames left; then voices dropped fading out.
 void PolySynth::render_layered(float *left, float *right, int n)
 {
 	const int span = layer_ ? n : (blend_fade_ > n ? blend_fade_ : n);   // frames to the targets
-	std::array<std::array<float, 4>, 2> start = gain_, end = gain_;
+	std::array<std::array<float, 5>, 2> start = gain_, end = gain_;
 	for (int l = 0; l < 2; l++)
-		for (int k = 0; k < 4; k++)
+		for (int k = 0; k < 5; k++)
 			end[size_t(l)][size_t(k)] += (gain_target_[size_t(l)][size_t(k)] - gain_[size_t(l)][size_t(k)]) * float(n) / float(span);
 	for (int off = 0; off < n;)
 	{
 		const int c = n - off < int(mix_l_.size()) ? n - off : int(mix_l_.size());
-		float g0[2][4], g1[2][4];   // this chunk's gains, start and end
+		float g0[2][5], g1[2][5];   // this chunk's gains, start and end
 		for (int l = 0; l < 2; l++)
-			for (int k = 0; k < 4; k++)
+			for (int k = 0; k < 5; k++)
 			{
 				const float s0 = start[size_t(l)][size_t(k)], d = end[size_t(l)][size_t(k)] - s0;
 				g0[l][k] = s0 + d * float(off) / float(n);

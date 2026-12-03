@@ -1142,8 +1142,8 @@ void Synth::count_silence(bool silent, int n)
 		sleeping_.store(true, std::memory_order_relaxed);
 }
 
-void Synth::render_blend(Synth &a, Synth &b, const float ga0[4], const float gb0[4], const float ga1[4],
-                         const float gb1[4], float *left, float *right, int n)
+void Synth::render_blend(Synth &a, Synth &b, const float ga0[5], const float gb0[5], const float ga1[5],
+                         const float gb1[5], float *left, float *right, int n)
 {
 	const auto t0 = std::chrono::steady_clock::now();
 	const bool wa = a.wake_check(), wb = b.wake_check();
@@ -1157,8 +1157,8 @@ void Synth::render_blend(Synth &a, Synth &b, const float ga0[4], const float gb0
 		a.wake();
 	if (!wb)
 		b.wake();
-	float ga[4], gb[4], da[4], db[4];
-	for (int k = 0; k < 4; k++)
+	float ga[5], gb[5], da[5], db[5];
+	for (int k = 0; k < 5; k++)
 	{
 		ga[k] = ga0[k];
 		gb[k] = gb0[k];
@@ -1170,15 +1170,15 @@ void Synth::render_blend(Synth &a, Synth &b, const float ga0[4], const float gb0
 	{
 		a.control_frame();
 		b.control_frame();
-		std::int32_t l, r;
-		a.board_->frame_blend(*b.board_, ga, gb, l, r);
-		left[i] = float(l) / 8388608.0f;
-		right[i] = float(r) / 8388608.0f;
+		std::int32_t o[4];
+		a.board_->frame_blend(*b.board_, ga, gb, o);
+		left[i] = (ga[4] * float(o[0]) + gb[4] * float(o[2])) / 8388608.0f;
+		right[i] = (ga[4] * float(o[1]) + gb[4] * float(o[3])) / 8388608.0f;
 		const float x = std::fabs(left[i]) > std::fabs(right[i]) ? std::fabs(left[i]) : std::fabs(right[i]);
 		peak = x > peak ? x : peak;
 		a.frame_++;
 		b.frame_++;
-		for (int k = 0; k < 4; k++)
+		for (int k = 0; k < 5; k++)
 		{
 			ga[k] += da[k];
 			gb[k] += db[k];

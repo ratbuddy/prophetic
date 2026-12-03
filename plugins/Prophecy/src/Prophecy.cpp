@@ -1243,30 +1243,45 @@ private:
 	}
 
 	// Morph: the value engine A (the voices you play) gets for parameter i, from your value a and the target's b
-	// at Morph m. Numbers glide (a + (b - a) m), choices switch at 50%. With the same OSC Set that is all
-	// (one engine). With different OSC Sets a second layer of voices plays the target's oscillators
-	// (morph_update), blended into engine A's mixer, filters and effects (PolySynth::render_layered): one
-	// sound with two oscillator sections. An oscillator slot whose model differs between the two sounds
-	// crossfades, and its models' parameters stay with their engine, yours in A, the target's in the second;
-	// the second keeps its OSC1 / OSC2 choices too, while A's switch at 50% like every choice (the sub and
-	// noise play from A: at 100% A has every value but its models' the target's, and its sub is the target's,
-	// measured). A slot with the same model in both plays from engine A only, its parameters gliding.
-	// Without a spare voice for the second layer (Voices above 4) the differing models stay yours.
+	// at Morph m. Numbers glide (a + (b - a) m). A second layer of voices (morph_update) runs the target when the
+	// OSC Sets differ or a chain switch does: the two engines share one blend of their oscillators
+	// (PolySynth::render_layered), each takes it through its own mixer, filters, amps and effects, and the two
+	// outputs crossfade. An oscillator slot whose model differs between the two sounds crossfades in that
+	// blend, its models' parameters staying with their engine; a slot with the same model, the sub and the
+	// noise come from engine A, their parameters gliding. The switches that reach the oscillator DSP
+	// (osc_switch) switch at 50% in A, so that at 100% A's oscillators are the target's (its sub sample for
+	// sample, measured); the second engine keeps all of the target's switches; the chain switches stay yours in
+	// A, and the output crossfade blends them. One engine (same OSC Set, no chain switch differing; or no spare
+	// voice, Voices above 4): every switch switches at 50%, and differing models stay yours.
 	static int glide(int a, int b, float m) { return int(std::lround(float(a) + float(b - a) * m)); }
-	// the oscillator slot (1, 2) parameter i belongs to: a model's, or OSC1 / OSC2's pitch and LFO; 0 the rest
-	static int osc_slot(int i)
+	// a switch whose setting reaches the oscillator DSP (measured on programs 0 and 21: OSC1 / OSC2's pitch LFO
+	// and modulation selects, Sub Source and Wave, the LFOs' wave, mode and source selects, the bend steps; the
+	// rest of VOICE, LFO and BEND taken with them, and the models'). The others (mixer, wave shapers, filters,
+	// amps, distortion / wah, delay / reverb, EQ) leave DSP1's outputs as they are (DlyRev Sel, switched, only
+	// shifts the oscillators' phase).
+	static bool osc_switch(int i)
 	{
-		static const std::array<std::int8_t, kp::prm::kCount> slots = [] {
-			std::array<std::int8_t, kp::prm::kCount> s{};
+		static const std::array<bool, kp::prm::kCount> t = [] {
+			std::array<bool, kp::prm::kCount> s{};
+			static const char *const osc[] = { "VOICE", "LFO1", "LFO2", "LFO3", "LFO4", "BEND", "OSC", "OSC1", "OSC2", "SUB/NOISE", "PITCH EG" };
 			for (int k = 0; k < kp::prm::kCount; k++)
 			{
 				const kp::prm::Def &d = kp::prm::kDefs[k];
-				s[size_t(k)] = std::int8_t(d.model != kp::prm::kNone ? d.slot
-				                           : !std::strcmp(d.section, "OSC1") ? 1 : !std::strcmp(d.section, "OSC2") ? 2 : 0);
+				s[size_t(k)] = d.model != kp::prm::kNone;
+				for (const char *n : osc)
+					s[size_t(k)] = s[size_t(k)] || !std::strcmp(d.section, n);
 			}
 			return s;
 		}();
-		return slots[size_t(i)];
+		return t[size_t(i)];
+	}
+	// a chain switch (not osc_switch) differs between the sound you play and the target
+	bool chains_differ() const
+	{
+		for (int i = 0; i < kp::prm::kCount; i++)
+			if (kp::prm::kDefs[i].fmt == kp::prm::Fmt::Choice && !osc_switch(i) && raw_of(i) != target_raw_[size_t(i)])
+				return true;
+		return false;
 	}
 	// slot s has different models in the two sounds (so two oscillators crossfade there)
 	bool slot_differs(int s) const
@@ -1282,22 +1297,19 @@ private:
 		const kp::prm::Def &d = kp::prm::kDefs[i];
 		const bool choice = d.fmt == kp::prm::Fmt::Choice, model = d.model != kp::prm::kNone;
 		const int b = target_raw_[size_t(i)];
-		if (morph_same_set_)
-			return choice ? (morph_m_ >= 0.5f ? b : a) : glide(a, b, morph_m_);
 		if (i == osc_set_index())
 			return a;
 		if (model && slot_differs(d.slot))
 			return a;
 		if (choice)
-			return morph_m_ < 0.5f ? a : b;
+			return (synth_.layer() && !osc_switch(i)) || morph_m_ < 0.5f ? a : b;
 		return glide(a, b, morph_m_);
 	}
-	// the second layer's: its oscillators' own parameters the target's, everything else as engine A has it
+	// the second layer's: every switch and its differing models' parameters the target's, the numbers as A has them
 	int engine_b_value(int i) const
 	{
 		const kp::prm::Def &d = kp::prm::kDefs[i];
-		const int s = osc_slot(i);
-		if (s > 0 && slot_differs(s) && (d.model != kp::prm::kNone || d.fmt == kp::prm::Fmt::Choice))
+		if (d.fmt == kp::prm::Fmt::Choice || (d.model != kp::prm::kNone && slot_differs(d.slot)))
 			return target_raw_[size_t(i)];
 		return engine_a_value(i);
 	}
@@ -1405,7 +1417,8 @@ private:
 		}
 		morph_m_ = float(getInt(kMorph)) / 100.0f;
 		morph_same_set_ = target_base_ >= 0 && target_raw_[size_t(os)] == raw_of(os);
-		const bool want = target_base_ >= 0 && !morph_same_set_ && morph_m_ > 0.0f;
+		const bool chains = target_base_ >= 0 && chains_differ();   // two chains to blend (else A's alone is heard)
+		const bool want = target_base_ >= 0 && (!morph_same_set_ || chains) && morph_m_ > 0.0f;
 		if (want && !synth_.layer() && synth_.set_layer(true))
 			start_layer();
 		else if (!want && synth_.layer())
@@ -1413,11 +1426,14 @@ private:
 		if (!synth_.layer())
 			return;
 		// the oscillator lanes (OSC1, OSC2, sub, noise): a slot whose models differ crossfades at equal power
-		// (two different oscillators); the rest is engine A's alone, its parameters gliding
+		// (two different oscillators); the rest is engine A's alone, its parameters gliding. The outputs: with a
+		// chain switch differing, linearly (the two chains take the same signal), else engine A's alone
 		const float h = morph_m_ * 1.5707963f;
 		const float c = morph_m_ >= 1.0f ? 0.0f : std::cos(h), sn = morph_m_ >= 1.0f ? 1.0f : std::sin(h);   // 100%: the target's alone
 		const bool x1 = slot_differs(1), x2 = slot_differs(2);
-		const float ga[4] = { x1 ? c : 1.0f, x2 ? c : 1.0f, 1.0f, 1.0f }, gb[4] = { x1 ? sn : 0.0f, x2 ? sn : 0.0f, 0.0f, 0.0f };
+		const float m = morph_m_ > 1.0f ? 1.0f : morph_m_;
+		const float ga[5] = { x1 ? c : 1.0f, x2 ? c : 1.0f, 1.0f, 1.0f, chains ? 1.0f - m : 1.0f };
+		const float gb[5] = { x1 ? sn : 0.0f, x2 ? sn : 0.0f, 0.0f, 0.0f, chains ? m : 0.0f };
 		synth_.set_layer_gains(ga, gb);
 		const int nv = synth_.voices();
 		synth_.only(nv, 2 * nv);

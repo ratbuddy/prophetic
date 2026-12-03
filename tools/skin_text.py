@@ -125,7 +125,7 @@ EXPLICIT = {
     "Volume": ("VOLUME", "Master volume. It stays where you set it when you change programs."),
     "Transpose": ("TRANSPOSE", "Shifts every note you play up or down in semitones (12 is an octave). Not part of a program: it stays when you change programs."),
     "Transp Pos": ("TRANSPOSE POS", "Post-KBD: Transpose moves the notes Prophetic receives, before the arpeggiator. Pre-TG: it moves the sound engine instead. Both sound the same for single notes."),
-    "Morph": ("MORPH", "Slides each knob from your sound (0%) to Morph To's (100%); switches flip at 50%. A different oscillator model fades in through your filters (Voices 1-4)."),
+    "Morph": ("MORPH", "Slides each knob from your sound (0%) to Morph To's (100%). Filter, amp and effect switches blend too; oscillator and LFO ones flip at 50% (all of them with Voices 5-8)."),
     "Morph To": ("MORPH TO", "What Morph blends toward: Capture 1-4 (sounds you kept with Capture; '-' when empty), then every program."),
     "Save": ("SAVE", "Writes the sound you play to Content/User/Prophetic_NNN.syx. From the next plugin load it is a user program and a Morph To target."),
     "Capture": ("CAPTURE", "Keeps the sound you play (program and edits) in the capture slot Morph To shows (or Capture 1), with the project. Then edit and Morph back to it."),
