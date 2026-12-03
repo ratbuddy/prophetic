@@ -477,6 +477,7 @@ void Synth::push_locked(const std::uint8_t *p, std::size_t n)
 		ring_[head_] = p[i];
 		head_ = (head_ + 1) & (ring_.size() - 1);
 	}
+	pushed_ += n;
 }
 
 void Synth::wake_locked()
@@ -896,6 +897,7 @@ void Synth::program(int index)
 		cur_dump_ = p.dump;
 	}
 	post_locked(b, nb);
+	edit_epoch_++;   // edits queued before the program are not the program's: no later edit changes them
 	edit_ = p.record;
 	for (const auto &e : p.edits)
 		apply_edit(edit_, e.data());
@@ -954,7 +956,25 @@ bool Synth::edit_locked(int index, int raw)
 		return false;
 	prm::put(edit_, d, raw);
 	const std::uint8_t m[4] = { 0x40, std::uint8_t(d.id >> 8), std::uint8_t(d.id), std::uint8_t(raw) };
-	post_value_locked(kSlotEdit + index, m, 4);
+	if (idle_sleep_ && sleeping_.load(std::memory_order_relaxed))
+	{
+		post_value_locked(kSlotEdit + index, m, 4);   // held, the latest value per parameter
+		return true;
+	}
+	// An edit of this parameter still waiting in the ring, none of it sent, since the last program record: it
+	// takes the new value. A knob (or Morph, moving hundreds of parameters) can change values far faster than
+	// the UART carries them; queued one by one they would wait for seconds, and fill the ring until messages
+	// were dropped. So at most one edit per parameter waits.
+	const std::uint64_t at = edit_at_[size_t(index)];
+	if (edit_epoch_of_[size_t(index)] == edit_epoch_ && at >= popped_ && at + 4 <= pushed_)
+	{
+		ring_[size_t(at + 3) & (ring_.size() - 1)] = std::uint8_t(raw);
+		return true;
+	}
+	const std::uint64_t before = pushed_;
+	push_locked(m, 4);
+	edit_at_[size_t(index)] = before;
+	edit_epoch_of_[size_t(index)] = pushed_ == before + 4 ? edit_epoch_ : 0;
 	return true;
 }
 
@@ -974,6 +994,7 @@ void Synth::set_osc_locked(int osc_set)
 	const std::uint8_t hdr[3] = { 0x50, std::uint8_t(prm::kRecordSize >> 8), std::uint8_t(prm::kRecordSize) };
 	post_locked(hdr, 3);
 	push_locked(edit_.data(), edit_.size());
+	edit_epoch_++;
 	std::uint8_t c[64];
 	std::size_t n = wheel_block(assign_.data(), c);   // the program's wheels at their panel positions
 	for (std::uint8_t id : kEffectControllers)
@@ -1096,6 +1117,7 @@ void Synth::control_frame()
 			{
 				b = ring_[tail_];
 				tail_ = (tail_ + 1) & (ring_.size() - 1);
+				popped_++;
 			}
 		}
 		if (b >= 0)

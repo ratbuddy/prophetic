@@ -86,6 +86,25 @@ is one of the ROM's 12 DSP1 programs driving both slots, with the H8 computing i
 and two different models share no parameters to interpolate; mixing the two oscillators' outputs ahead of one mixer and
 filter is what the second engine's oscillator DSP does, with the Prophecy's own code.
 
+Edits travel to each engine the way the Prophecy's panel sends them to its H8, over its 31.25 kbaud link: about
+3,000 bytes a second, 4 bytes an edit. A Morph sweep changes a couple of hundred parameters every block, so the engine
+keeps at most one edit per parameter waiting: an edit not yet sent takes the newest value (`Synth::edit_locked`; edits
+before a program change are left alone). Before this, edits waited in line: a quick sweep queued tens of seconds of
+them, notes and the second engine's new program waited behind them, and once the 64 KB queue was full messages were
+dropped (a held note then never came back to its sound, and a new target stayed silent for seconds).
+
+Two Prophecy behaviours remain, as on the instrument when its knobs are turned during a note:
+
+| What | After Morph goes up and back to 0 on a held note |
+|---|---|
+| An LFO whose rate or source moved, or whose wave switched | it goes on from another point of its cycle: the same sound, the wobble shifted in time |
+| An envelope's Sus Level | measured on program 5, 1 s into a held note: AEG Sus Level moved (99 -> 20, 40 -> 99, 40 -> 10 and back) changes nothing; EG3 Sus Level (EG3 decays slowly there) moved 0 -> 99 takes effect, and moved back to 0 a second later changes nothing until the note ends. As far as measured: a Sus Level edit counts while the envelope is still on its way to sustain, not once it is sustaining. So an envelope still decaying when Morph moved its Sus Level can stay at the target's for that note |
+| DlyRev Sel (effect type) | switching it reloads the effects DSP and ends a held note (measured), so Morph never switches it in your engine: the second engine has the target's and the output crossfade blends them; with no second engine (Voices above 4) it stays yours |
+
+`morph_return` probe (scratch, as engine A is driven with the second engine): a held note, Morph values 0 -> 100% -> 0
+over 2 s, then against the same note never morphed, spectrum averaged over 10 s: programs 10 -> 3 and 21 -> 0 1.000,
+0 -> 1, 0 -> 2, 0 -> 5 0.97-0.996 (LFOs), 5 -> 21 0.91-0.93 (EG3, decaying slowly, drives LFO1's depth).
+
 `plugin_test`: program 0 captured, F1 Cutoff and Reso edited: at 100% the output equals, sample for sample, the same
 edits set back by hand (both differ from the untouched program by up to 0.05 of a 0.5 peak: the engine keeps a trace
 of an edit), at 0% the edits exactly, 50% between; the screen still shows the edits. Program 1 (another OSC Set) as the
@@ -93,7 +112,9 @@ target: 0% equals program 0 exactly; 100% has program 1's spectrum (similarity 1
 not sample for sample, as the second engine's oscillators and LFOs start when Morph leaves 0); a sweep 0-100% over 101
 blocks while a note holds has no step between samples larger than the two sounds' own (0.13, against 0.212). F1 Type
 edited after Capture (the same OSC Set): Morph changes the output by 0.007693 from 40% to 42% and by 0.007693 from 49%
-to 51% (no step at 50%). Capture on
+to 51% (no step at 50%). After a sweep to program 1 in 101 blocks, Morph To program 2 at 100%: a note 0.5 s later is
+like program 2 (0.998; queued one by one: silent, 0.000). A held note, Morph 0 -> 100% -> 0 in 0.6 s, then 10 s
+against the note never morphed: spectrum 0.992, level -0.14 dB (queued one by one: 0.601, +7.58 dB). Capture on
 a program target uses Capture 1; a project keeps the captures and Morph's value. Save after editing F1 Cutoff, F1 Reso
 and EG1 Atk Time: one new file, the switch reads Saved NNN, a new instance has one more program, and that program shows
 all 525 values as saved. `poly_test` (voice 0 program 0, its second layer program 1): lane gains 1 / 0 give voice 0's

@@ -1020,6 +1020,91 @@ int main(int argc, char **argv)
 		};
 		std::printf("     sweep 0 -> 100%% over 101 blocks: largest step between samples %.3g; program 0's own %.3g, the target's %.3g\n", step, steps(om), steps(ot));
 		check(step <= 1.5 * std::max(steps(om), steps(ot)), "a sweep across OSC Sets has no step larger than the two sounds' own");
+		{
+			// 2b. a target picked at 100% right after a sweep plays at once: every Morph move edits hundreds of
+			// parameters, and queued one by one behind the UART they held the second voice's new program back by
+			// seconds (an edit not yet sent now takes the latest value: Synth::edit_locked)
+			int third = -1;
+			const std::string set_other = target.display(oscset);
+			for (int q = 1; q < count && third < 0; q++)
+			{
+				probe.disp(effSetProgram, 0, q);
+				probe.run(0.02);
+				if (q != other && probe.display(oscset) != set0 && probe.display(oscset) != set_other)
+					third = q;
+			}
+			Instance fast(entry), alone(entry);
+			loaded({ &fast, &alone });
+			fast.disp(effSetProgram, 0, 0);
+			fast.run(0.3);
+			set_to(fast, 4 + other);
+			fast.run(0.05);
+			float *fo[2] = { fast.l.data(), fast.r.data() };
+			for (int k = 0; k <= 100; k++)
+			{
+				fast.e->setParameter(fast.e, morph, float(k) / 100.0f);
+				fast.e->processReplacing(fast.e, nullptr, fo, 128);
+			}
+			set_to(fast, 4 + third);
+			fast.run(0.5);
+			alone.disp(effSetProgram, 0, third);
+			alone.run(0.85);
+			const auto of = note_out(fast), oa3 = note_out(alone);
+			const double to_third = similar(spectrum(of), spectrum(oa3)), to_other = similar(spectrum(of), spectrum(ot));
+			std::printf("     after a sweep to program %d, Morph To program %d at 100%%: a note 0.5 s later is like that program's %.3f, like program %d's %.3f\n",
+			            other, third, to_third, other, to_other);
+			check(third > 0 && to_third > 0.9 && to_third > to_other, "a target picked at Morph 100% plays within half a second, after a sweep");
+			// 2c. a held note, Morph 0 -> 100% -> 0 in 0.6 s, then 10 s of it against the same note never morphed: the
+			// same sound (spectrum averaged over 10 s, level). Not sample for sample: an LFO whose rate moved goes on
+			// from another point of its cycle, and an envelope still decaying took the target's sustain level.
+			Instance back(entry), still(entry);
+			loaded({ &back, &still });
+			std::vector<float> ob, os;
+			for (Instance *x : { &back, &still })
+			{
+				x->disp(effSetProgram, 0, 0);
+				x->run(0.3);
+				set_to(*x, 4 + other);
+				x->run(0.05);
+				x->midi(0x90, 60, 100);
+				x->run(0.5);
+				float *xo[2] = { x->l.data(), x->r.data() };
+				for (int k = 0; k <= 200; k++)
+				{
+					if (x == &back)
+						x->e->setParameter(x->e, morph, float(k <= 100 ? k : 200 - k) / 100.0f);
+					x->e->processReplacing(x->e, nullptr, xo, 128);
+				}
+				auto &o = x == &back ? ob : os;
+				for (int k = int(10.0 * 44100 / 128); k > 0; k--)
+				{
+					x->e->processReplacing(x->e, nullptr, xo, 128);
+					o.insert(o.end(), x->l.begin(), x->l.end());
+				}
+				x->midi(0x80, 60, 0);
+			}
+			auto avg = [&](const std::vector<float> &u) {   // 2048-sample windows every 0.1 s over the 10 s
+				std::vector<double> m(512, 0.0);
+				for (size_t s = 0; s + 2048 + 8820 < u.size(); s += 4410)
+				{
+					const std::vector<float> w(u.begin() + long(s), u.begin() + long(s + 2048 + 8820));
+					const auto x = spectrum(w);
+					for (size_t i = 0; i < m.size(); i++)
+						m[i] += x[i];
+				}
+				return m;
+			};
+			auto level = [](const std::vector<float> &u) {
+				double e = 0;
+				for (float v : u)
+					e += double(v) * v;
+				return 10.0 * std::log10(e + 1e-30);
+			};
+			const double same = similar(avg(ob), avg(os)), db = level(ob) - level(os);
+			std::printf("     held note, Morph 0 -> 100%% -> 0 toward program %d in 0.6 s: the next 10 s against the note never morphed: spectrum %.3f, level %+.2f dB\n",
+			            other, same, db);
+			check(same > 0.95 && std::fabs(db) < 2.0, "after Morph goes up and back to 0, a held note sounds as it did");
+		}
 		// 3. Capture while Morph To is a program: Capture 1, and Morph To shows it; a project keeps captures and Morph
 		Instance c(entry);
 		c.disp(effSetProgram, 0, 0);

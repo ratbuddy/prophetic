@@ -1275,6 +1275,19 @@ private:
 		}();
 		return t[size_t(i)];
 	}
+	// DlyRev Sel (the delay / reverb effect type): switched, the H8 reloads the effects DSP and a held note ends
+	// (morph_return probe: programs 0 -> 2, 0 -> 5, 5 -> 21). Morph never switches it in engine A; the second
+	// engine has the target's, and the output crossfade blends the two.
+	static int dlyrev_sel()
+	{
+		static const int i = [] {
+			for (int k = 0; k < kp::prm::kCount; k++)
+				if (!std::strcmp(kp::prm::kDefs[k].name, "DlyRev Sel"))
+					return k;
+			return -1;
+		}();
+		return i;
+	}
 	// a chain switch (not osc_switch) differs between the sound you play and the target
 	bool chains_differ() const
 	{
@@ -1300,6 +1313,8 @@ private:
 		if (i == osc_set_index())
 			return a;
 		if (model && slot_differs(d.slot))
+			return a;
+		if (i == dlyrev_sel())   // switching it reloads the effects DSP and ends a held note (measured): always yours
 			return a;
 		if (choice)
 			return (synth_.layer() && !osc_switch(i)) || morph_m_ < 0.5f ? a : b;

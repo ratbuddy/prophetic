@@ -248,6 +248,12 @@ private:
 	// V55 -> H8 bytes waiting to be sent (paced at the UART rate); fixed ring, no allocation.
 	std::array<std::uint8_t, 1 << 16> ring_{};
 	std::size_t head_ = 0, tail_ = 0;
+	std::uint64_t pushed_ = 0, popped_ = 0;   // bytes into / out of the ring, ever
+	// Per parameter, the ring position (in pushed_ bytes) of its last edit message and the program record it
+	// followed (edit_epoch_ counts records sent): edit_locked updates an edit not yet sent instead of queueing another.
+	std::array<std::uint64_t, prm::kCount> edit_at_{};
+	std::array<std::uint32_t, prm::kCount> edit_epoch_of_{};
+	std::uint32_t edit_epoch_ = 1;
 	prm::Record edit_{};
 	std::array<std::array<std::uint8_t, prm::kModelBytes>, prm::kModels> model_defaults_{};
 	bool have_defaults_ = false;
