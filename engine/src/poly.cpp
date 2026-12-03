@@ -62,6 +62,7 @@ void PolySynth::load_all()
 
 void PolySynth::set_voices(int n)
 {
+	set_layer(false);
 	const int have = loaded_.load(std::memory_order_acquire);
 	n = n < 1 ? 1 : (n > have ? have : n);
 	for (int k = n; k < voices_; k++)   // dropped: released, silenced, faded out (render)
@@ -87,11 +88,83 @@ void PolySynth::set_voices(int n)
 	}
 	voices_ = n;
 	from_ = 0;
+	to_ = active();
+}
+
+void PolySynth::only(int first, int last)
+{
+	const int a = active();
+	from_ = first < 0 ? 0 : (first >= a ? a - 1 : first);
+	to_ = last <= from_ ? from_ + 1 : (last > a ? a : last);
+}
+
+bool PolySynth::set_layer(bool on)
+{
+	if (on == layer_)
+		return true;
+	if (on)
+	{
+		if (2 * voices_ > loaded_.load(std::memory_order_acquire))
+			return false;
+		for (int k = voices_; k < 2 * voices_; k++)
+		{
+			if (fade_[k] > 0)
+			{
+				fade_[k] = 0;
+				fading_--;
+			}
+			held_[k] = false;
+			note_[k] = -1;
+			when_[k] = ++clock_;
+		}
+		layer_ = true;
+		gain_[1] = 0.0f;   // the second layer comes in from silence
+	}
+	else
+	{
+		for (int k = voices_; k < 2 * voices_; k++)   // released, silenced, faded out (render), as dropped voices
+		{
+			if (held_[k])
+				v_[k]->note_off(note_[k]);
+			held_[k] = false;
+			note_[k] = -1;
+			v_[k]->midi_cc(123, 0);
+			v_[k]->midi_cc(120, 0);
+			if (fade_[k] == 0)
+				fading_++;
+			fade_[k] = kFadeFrames;
+		}
+		layer_ = false;
+		gain_ = { 1.0f, 0.0f };
+		gain_target_ = { 1.0f, 0.0f };
+	}
+	from_ = 0;
+	to_ = active();
+	return true;
+}
+
+void PolySynth::layer_note_on(int note, int velocity)
+{
+	if (!layer_)
+		return;
+	if (voices_ == 1)
+	{
+		v_[1]->note_on(note, velocity);
+		return;
+	}
+	for (int k = 0; k < voices_; k++)
+		if (held_[k] && note_[k] == note)
+		{
+			v_[k + voices_]->note_on(note, velocity);
+			held_[k + voices_] = true;
+			note_[k + voices_] = note;
+			return;
+		}
 }
 
 void PolySynth::match_controllers(int first)
 {
-	for (int k = first < 1 ? 1 : first; k < voices_; k++)
+	for (int k = first < 1 ? 1 : first; k < active(); k++)
 		v_[k]->match_controllers(*v_[0]);
 }
 
@@ -100,6 +173,8 @@ void PolySynth::note_on(int note, int velocity)
 	if (voices_ == 1)
 	{
 		v_[0]->note_on(note, velocity);
+		if (layer_)
+			v_[1]->note_on(note, velocity);
 		return;
 	}
 	int k = -1;
@@ -120,11 +195,19 @@ void PolySynth::note_on(int note, int velocity)
 			if (when_[i] < when_[k])
 				k = i;
 		v_[k]->note_off(note_[k]);
+		if (layer_)
+			v_[k + voices_]->note_off(note_[k]);
 	}
 	v_[k]->note_on(note, velocity);
 	note_[k] = note;
 	held_[k] = true;
 	when_[k] = ++clock_;
+	if (layer_)   // the second layer: the same note on the voice mirroring it
+	{
+		v_[k + voices_]->note_on(note, velocity);
+		note_[k + voices_] = note;
+		held_[k + voices_] = true;
+	}
 }
 
 void PolySynth::note_off(int note, int velocity)
@@ -132,6 +215,8 @@ void PolySynth::note_off(int note, int velocity)
 	if (voices_ == 1)
 	{
 		v_[0]->note_off(note, velocity);
+		if (layer_)
+			v_[1]->note_off(note, velocity);
 		return;
 	}
 	for (int k = 0; k < voices_; k++)
@@ -140,6 +225,11 @@ void PolySynth::note_off(int note, int velocity)
 			v_[k]->note_off(note, velocity);
 			held_[k] = false;
 			when_[k] = ++clock_;
+			if (layer_ && held_[k + voices_] && note_[k + voices_] == note)
+			{
+				v_[k + voices_]->note_off(note, velocity);
+				held_[k + voices_] = false;
+			}
 			return;
 		}
 }
@@ -149,6 +239,8 @@ void PolySynth::poly_pressure(int note, int value, Synth::KnobMoves *moved)
 	if (voices_ == 1)
 	{
 		v_[0]->aftertouch(value, moved);
+		if (layer_)
+			v_[1]->aftertouch(value, nullptr);
 		return;
 	}
 	if (moved)
@@ -157,12 +249,14 @@ void PolySynth::poly_pressure(int note, int value, Synth::KnobMoves *moved)
 		if (held_[k] && note_[k] == note)
 		{
 			v_[k]->aftertouch(value, k == 0 ? moved : nullptr);
+			if (layer_)
+				v_[k + voices_]->aftertouch(value, nullptr);
 			return;
 		}
 }
 
 #define KP_ALL(call)                         \
-	for (int k = from_; k < voices_; k++)    \
+	for (int k = from_; k < to_; k++)    \
 		v_[k]->call;
 
 void PolySynth::program(int index) { KP_ALL(program(index)) }
@@ -185,14 +279,14 @@ void PolySynth::pitch_bend(int value14) { KP_ALL(pitch_bend(value14)) }
 void PolySynth::aftertouch(int value, Synth::KnobMoves *moved)
 {
 	v_[from_]->aftertouch(value, moved);
-	for (int k = from_ + 1; k < voices_; k++)
+	for (int k = from_ + 1; k < to_; k++)
 		v_[k]->aftertouch(value, nullptr);
 }
 
 Synth::Nrpn PolySynth::midi_cc(int cc, int value, Synth::KnobMoves *moved)
 {
 	const Synth::Nrpn n = v_[from_]->midi_cc(cc, value, moved);
-	for (int k = from_ + 1; k < voices_; k++)
+	for (int k = from_ + 1; k < to_; k++)
 		v_[k]->midi_cc(cc, value, nullptr);
 	return n;
 }
@@ -201,13 +295,18 @@ int PolySynth::perf_knob(int knob, int value, pe::Edit out[pe::kSets])
 {
 	const int n = v_[from_]->perf_knob(knob, value, out);
 	pe::Edit scratch[pe::kSets];
-	for (int k = from_ + 1; k < voices_; k++)
+	for (int k = from_ + 1; k < to_; k++)
 		v_[k]->perf_knob(knob, value, scratch);
 	return n;
 }
 
 void PolySynth::render(float *left, float *right, int n)
 {
+	if (layer_)
+	{
+		render_layered(left, right, n);
+		return;
+	}
 	if (voices_ == 1 && fading_ == 0)
 	{
 		v_[0]->render(left, right, n);
@@ -244,9 +343,53 @@ void PolySynth::render(float *left, float *right, int n)
 	}
 }
 
+// Two layers: each voice's output at its layer's gain, the gains moving linearly from where they were to
+// their targets over these n frames (no zipper noise as Morph turns), then voices dropped fading out.
+void PolySynth::render_layered(float *left, float *right, int n)
+{
+	const float d0 = n > 0 ? (gain_target_[0] - gain_[0]) / float(n) : 0.0f;
+	const float d1 = n > 0 ? (gain_target_[1] - gain_[1]) / float(n) : 0.0f;
+	for (int off = 0; off < n;)
+	{
+		const int c = n - off < int(mix_l_.size()) ? n - off : int(mix_l_.size());
+		for (int i = 0; i < c; i++)
+			left[off + i] = right[off + i] = 0.0f;
+		for (int k = 0; k < 2 * voices_; k++)
+		{
+			const int layer = k < voices_ ? 0 : 1;
+			v_[k]->render(mix_l_.data(), mix_r_.data(), c);
+			float g = gain_[size_t(layer)];
+			const float d = layer == 0 ? d0 : d1;
+			for (int i = 0; i < c; i++, g += d)
+			{
+				left[off + i] += g * mix_l_[size_t(i)];
+				right[off + i] += g * mix_r_[size_t(i)];
+			}
+		}
+		gain_[0] += d0 * float(c);
+		gain_[1] += d1 * float(c);
+		for (int k = 2 * voices_; fading_ > 0 && k < kMaxVoices; k++)
+		{
+			if (fade_[k] == 0)
+				continue;
+			v_[k]->render(mix_l_.data(), mix_r_.data(), c);
+			for (int i = 0; i < c && fade_[k] > 0; i++)
+			{
+				const float g = float(fade_[k]--) / float(kFadeFrames);
+				left[off + i] += g * mix_l_[size_t(i)];
+				right[off + i] += g * mix_r_[size_t(i)];
+			}
+			if (fade_[k] == 0)
+				fading_--;
+		}
+		off += c;
+	}
+	gain_ = gain_target_;
+}
+
 bool PolySynth::sleeping() const
 {
-	for (int k = 0; k < voices_; k++)
+	for (int k = 0; k < active(); k++)
 		if (!v_[k]->sleeping())
 			return false;
 	return true;

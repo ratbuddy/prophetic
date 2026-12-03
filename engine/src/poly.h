@@ -52,9 +52,24 @@ public:
 	// Broadcasts (the "to every active voice" calls below) reach voices first.. only, and voice
 	// `first` answers the voice-0 queries, until only_from(0): for bringing added voices up to date
 	// without touching the playing ones. Audio thread, like the calls it scopes.
-	void only_from(int first) { from_ = first < 0 ? 0 : (first >= voices_ ? voices_ - 1 : first); }
+	void only_from(int first) { only(first, active()); }
+	// The same for voices first..last-1 (the layers below: only(0, voices()) is layer A).
+	void only(int first, int last);
 	// Voices first.. take voice 0's controller values (Synth::match_controllers).
 	void match_controllers(int first);
+
+	// A second layer (Morph): voices voices()..2*voices()-1 play the same notes as voices 0..voices()-1
+	// (and every broadcast not scoped by only()), with a program and edits of their own, and the two
+	// layers are mixed with gains of their own (set_layer_gains; ramped over a block). Needs 2*voices()
+	// loaded voices; set_layer(true) returns false otherwise. Off: the second layer's notes are
+	// released and it fades out over kFadeFrames. set_voices turns it off. The caller brings the second
+	// layer up to date (only(voices(), 2*voices()): program, edits, global settings; match_controllers;
+	// layer_note_on for the keys held).
+	bool set_layer(bool on);
+	bool layer() const { return layer_; }
+	void set_layer_gains(float a, float b) { gain_target_[0] = a, gain_target_[1] = b; }
+	void layer_note_on(int note, int velocity);   // the second layer only: a key already held in the first
+	int active() const { return layer_ ? 2 * voices_ : voices_; }
 
 	// Notes: voice allocation (a free voice, the one released longest ago, a voice just added
 	// counting as just released; if none is free, the one holding its note longest). One voice:
@@ -115,7 +130,10 @@ private:
 	std::atomic<bool> quit_{ false };
 	std::thread loader_;
 	int voices_ = 1;
-	int from_ = 0;                                // only_from
+	int from_ = 0, to_ = 1;                       // only / only_from: the voices broadcasts reach
+	bool layer_ = false;                          // the second layer (Morph) is on
+	std::array<float, 2> gain_{ 1.0f, 0.0f }, gain_target_{ 1.0f, 0.0f };   // the layers' gains
+	void render_layered(float *left, float *right, int n);
 	std::array<int, kMaxVoices> fade_{};          // frames of fade-out left (voices dropped)
 	int fading_ = 0;                              // voices with fade_ > 0
 	std::array<int, kMaxVoices> note_{};          // the voice's note (-1: none yet)

@@ -70,7 +70,7 @@ PLATE_X, PLATE_W = 16, 1248
 LABEL_Y, LABEL_H = 3, 46          # inside a slot
 CTRL_Y = 52                       # control row, 80 px tall
 
-KEYS = [("PLAY", ["PERF", "DEFINE", "ARP/GLB", "MIDI", "FOLLOW"]),   # MIDI, FOLLOW: hardware controllers (no CC 118 number)
+KEYS = [("PLAY", ["PERF", "DEFINE", "ARP/GLB", "MORPH", "MIDI", "FOLLOW"]),   # MORPH, MIDI, FOLLOW: no CC 118 number
         ("OSC", ["OSC", "OSC KT", "PITCH EG", "VOICE"]),
         ("MODEL", ["OSC1", "OSC2"]),   # the active models (they follow OSC Set): Model1/Model2 Ctrl 1-16
         ("MIX", ["MIXER", "SHAPE"]),
@@ -80,7 +80,7 @@ KEYS = [("PLAY", ["PERF", "DEFINE", "ARP/GLB", "MIDI", "FOLLOW"]),   # MIDI, FOL
         ("FX", ["DIST/WAH", "CHO/DLY", "REV/EQ"])]
 
 PERF = ["Perf Knob 1", "Perf Knob 2", "Perf Knob 3", "Perf Knob 4",
-        "Perf Knob 5", "Volume", "Mutate", "Voices",
+        "Perf Knob 5", "Volume", "Morph", "Voices",
         "PE1 On", "PE2 On", "PE3 On", "PE4 On",
         "Wheel 1", "Wheel 2", "Wheel 3", "Ribbon"]
 VOICE = ["Porta SW", "Porta Mode", "Porta Time", "Porta VelCtl",
@@ -91,7 +91,8 @@ MIDI_PAGE = ["Grid A Page", "Grid B Page", "CC Mode", "MIDI Port",
              "MIDI In 1", "MIDI In 2", "MIDI In 3", "MIDI Log",
              "Follow Page", "Transpose", "Transp Pos", None,
              None, None, None, None]
-REMOTE = ("MIDI", "FOLLOW")   # pages about the controllers, not of the sound: not reachable by CC 118
+MORPH_PAGE = ["Morph", "Morph To", "Capture", None] + [None] * 12
+REMOTE = ("MORPH", "MIDI", "FOLLOW")   # Morph and the controllers' pages: not reachable by CC 118 (the numbers stay)
 NEW_TEXT = {
     "Wheel 1": ("WHEEL 1", "Sends what the program assigns to Wheel 1: pitch bend in every factory program. It does not spring back to the centre."),
     "Wheel 2": ("WHEEL 2", "Sends what the program assigns to Wheel 2: MIDI CC#1 in every factory program."),
@@ -436,8 +437,10 @@ def range_text(name, base, choices):
         return "%s to %s" % (T.fmtv("S" if lo < 0 else "N", lo), T.fmtv("S" if lo < 0 else "N", hi))
     if name in ("Wheel 1", "Wheel 3"):
         return "-64 to +63"
-    if name == "Mutate":
-        return "0 to 32 steps"
+    if name == "Morph":
+        return "0% to 100%"
+    if name == "Morph To":
+        return "Capture 1-4, then the programs"
     return "0 to 127"
 
 
@@ -471,13 +474,15 @@ def build_pages(base, params_by_name, slots, remote=True):
             if sub == "PERF":   # a switch not on the base pages (Mutate) is a button
                 spec = [ctl.get(n) or ({"param": n, "widget": "switch"} if params_by_name.get(n, {}).get("kind") == "bool" else {"param": n})
                         for n in PERF]
-            elif sub == "MIDI":
+            elif sub in ("MIDI", "MORPH"):
                 spec = []
-                for n in MIDI_PAGE:
+                for n in (MIDI_PAGE if sub == "MIDI" else MORPH_PAGE):
                     if n is None:
                         spec.append({"widget": "empty"})
                     elif n in ctl:
                         spec.append(ctl[n])
+                    elif params_by_name[n]["kind"] == "bool":
+                        spec.append({"param": n, "widget": "switch"})
                     elif params_by_name[n]["kind"] == "choice":   # up to 4 choices: buttons, if the captions fit
                         many = len(params_by_name[n]["choices"]) > 4
                         spec.append({"param": n, "widget": "slider", "overlay": "menu"} if many else {"param": n, "widget": "switch"})

@@ -16,7 +16,7 @@ py tools/gen_prophecy_skin.py                                                   
 
 | Key | Pages (press the key again for the next) |
 |---|---|
-| PLAY | PERF, DEFINE, ARP/GLB, MIDI, FOLLOW (hardware controllers, below) |
+| PLAY | PERF, DEFINE, ARP/GLB, MORPH (Morph, below), MIDI, FOLLOW (hardware controllers, below) |
 | OSC | OSC, OSC KT, PITCH EG, VOICE |
 | MODEL | OSC1, OSC2: the models the program's OSC Set uses (below) |
 | MIX | MIXER, SHAPE |
@@ -25,14 +25,14 @@ py tools/gen_prophecy_skin.py                                                   
 | EG/LFO | EG1-4, LFO1-4 |
 | FX | DIST/WAH, CHO/DLY, REV/EQ |
 
-28 pages (the MPC allows 32; sub-pages count towards it). Each page is 4 rows of 4 controls; the Q-Link banks run by
+29 pages (the MPC allows 32; sub-pages count towards it). Each page is 4 rows of 4 controls; the Q-Link banks run by
 row, top row first (`Bank Direction: RowTopDown`), so an 8-knob unit (Force) takes the top two rows. Program Mode
 Q-Links (knobs set to the program) are the PERF page's.
 
 | PERF row | Controls |
 |---|---|
 | 1 | Perf Knob 1-4 |
-| 2 | Perf Knob 5, Volume, Mutate, Voices |
+| 2 | Perf Knob 5, Volume, Morph, Voices |
 | 3 | PE1-4 On |
 | 4 | Wheel 1, Wheel 2, Wheel 3 (log), Ribbon (log: X position, Z pressure) |
 
@@ -40,20 +40,35 @@ Moved off PERF: Portamento and OSC Set to OSC > VOICE (in place of the display-o
 parameters for the model pages' show/hide), Idle Sleep to MIX > MIXER beside Engine Load, Out Level (also on FX > REV/EQ),
 Transpose to PLAY > MIDI with Transpose Position (the MPC's own track Transpose does the same for any plugin).
 
-### Mutate (plugin parameter 808)
+### Morph (plugin parameters 808-810: Morph, Capture, Morph To)
 
-A knob, 0 to 32 steps. Each step up nudges about a third of the program's numeric amounts on the MIXER, SHAPE,
-FILTER, AMP, EG, LFO, MODEL (the active models) and FX pages by a random step of up to 12% of the parameter's range
-(at least one step); choice lists (types, sources, waves, switches), parameters with fewer than 10 values, note
-numbers (key ranges) and Out Level stay, so the program keeps its structure, its key ranges and its loudness. Each
-step down takes the last step back: its parameters return to the values they had before it, except one you have
-edited since (your edit stays). At 0 the program is exactly as it was. The plugin keeps each step's changes (up to 256
-per step, no allocation). A new program (preset, MIDI program change) or a project load sets Mutate to 0 and forgets
-the steps; what they did stays, as edits (raising Voices does not). A Q-Link, automation, a page CC or an endless
-encoder turns it like any knob. `plugin_test`: 0 to 1 moved 64 of the 525 program parameters, none by more than 12%
-of its range; 3 back to 1 gave exactly the values at 1, and 1 back to 0 exactly the program; a parameter edited by
-hand after step 1 kept the edit when Mutate went back to 0 while the others returned; filter type, OSC Set and Out
-Level stayed; a project saved at 2 reopened with the same sound and Mutate 0; a new program read 0.
+Morph (0-100%, on PLAY > PERF and PLAY > MORPH) blends the sound you play (0%) toward the one Morph To names (100%).
+Your parameters stay as they are on the screen; the engine plays the blend. Morph To lists Capture 1-4, then every
+program (factory and `Content/User` SysEx). Capture (PLAY > MORPH) keeps the sound you play, its program and every
+edit, in the capture slot Morph To shows (with Morph To on a program: Capture 1, and Morph To moves there). Captures
+are saved with the project. The MPC's own presets (`.xpl`) cannot be targets: the plugin never sees those files.
+
+| Case | What the engine does |
+|---|---|
+| Same OSC Set (the same oscillator models) | one engine: every number glides (yours + (target - yours) x Morph), the models' parameters included; the other choices (filter types, sources, waves) switch at 50%. No extra CPU |
+| Different OSC Set | a second engine plays the target: one more voice (a loaded but idle one, so no extra memory or load time), started when Morph leaves 0 and stopped (faded out over 20 ms) at 0. Each engine keeps its own models and choices, both get the same gliding numbers, and the two crossfade at equal power (cos / sin of Morph x 90 degrees, ramped over each block). Costs one engine per voice while Morph is above 0 |
+| Different OSC Set, Voices above 4 | no spare voices: one engine; the numbers glide, the choices that are not the models' switch at 50%, your models stay |
+
+The second engine starts with the target's program (and a capture's edits), what is not part of a program as the
+voices you play have it (transpose, tuning, user scales, delay/reverb, knob assignments, Controller Assignment,
+portamento), their controllers, and the keys held now (at about zero gain, so no click). A program change or project
+load stops it and Morph starts it again on the next block. Why not blend the oscillators' formulas: each OSC Set is one
+of the ROM's 12 DSP1 programs driving both slots, with the H8 computing its coefficients for one set at a time; a
+"blend" of, say, a brass waveguide and VPM would have to compute both and mix them, which is what the second engine does,
+with the Prophecy's own code.
+
+`plugin_test`: program 0 captured, F1 Cutoff and Reso edited: at 100% the output equals, sample for sample, the same
+edits set back by hand (both differ from the untouched program by up to 0.05 of a 0.5 peak: the engine keeps a trace
+of an edit), at 0% the edits exactly, 50% between; the screen still shows the edits. Program 1 (another OSC Set) as the
+target: 0% equals program 0 exactly; 100% has program 1's spectrum (similarity 1.000, against 0.115 for program 0;
+not sample for sample, as the second engine's oscillators and LFOs start when Morph leaves 0); a sweep 0-100% over 101
+blocks while a note holds has no step between samples larger than the two sounds' own (0.165, against 0.212). Capture on
+a program target uses Capture 1; a project keeps the captures and Morph's value. Not yet heard on the MPC.
 
 ### Transpose
 

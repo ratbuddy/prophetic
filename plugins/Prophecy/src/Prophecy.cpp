@@ -312,6 +312,7 @@ private:
 	std::deque<std::uint32_t> &in_, &out_;
 };
 constexpr VstInt32 kTestPortIn = 0x4b50696e, kTestPortOut = 0x4b506f75, kTestPortState = 0x4b507374;   // 'KPin' 'KPou' 'KPst'
+constexpr VstInt32 kTestVoices = 0x4b50766c;   // 'KPvl': how many voices have loaded (the tests wait for them)
 #endif
 
 } // namespace
@@ -377,11 +378,19 @@ public:
 	static constexpr int kFollowPage = kMidiPort + 1;
 	static constexpr int kFollowCtl1 = kFollowPage + 1;
 	static constexpr int kFollowName1 = kFollowCtl1 + 16;
-	// Mutate (PLAY > PERF), 0..32 steps: each step up nudges about a third of the program's sound amounts at
-	// random (mutate_step), each step down takes the last one back (unmutate_step); 0 is the program as it was
-	static constexpr int kMutate = kFollowName1 + 16;
-	static constexpr int kMutateSteps = 32, kMutateMax = 256;   // steps, changes one step keeps
-	static constexpr int kNumParams = kMutate + 1;
+	// Morph (PLAY > PERF, PLAY > MORPH): 0..100 % from the sound you play toward Morph To's (morph_update);
+	// Capture (a button) keeps the sound you play in a capture slot; Morph To: Capture 1-4, then every
+	// program (added once the programs are loaded, so its range is your library's)
+	static constexpr int kMorph = kFollowName1 + 16;
+	static constexpr int kCapture = kMorph + 1;
+	static constexpr int kMorphTo = kCapture + 1;
+	static constexpr int kNumParams = kMorphTo + 1;
+	static constexpr int kCaptures = 4;
+	struct Capture   // a capture slot: the program it was made on (-1: empty) and every program parameter's raw value
+	{
+		std::int32_t base = -1;
+		std::array<std::int16_t, kp::prm::kCount> raw{};
+	};
 	enum PortMode { kPortOff, kPortIn, kPortInOut };
 	// MIDI control of the skin's pages: CC 102-117 turn the 16 controls of the page CC 118 picks (page_cc)
 	static constexpr int kCcFirst = 102, kCcPage = 118, kCcModeCc = 119;
@@ -566,19 +575,8 @@ public:
 					addParam(mpc::intParam(id.c_str(), name.c_str(), 0, kPageCount * 8 - 1, 0));
 				}
 			}
-			addParam(mpc::intParam("mutate", "Mutate", 0, kMutateSteps, 0));
-			{
-				// Mutate's pages: the sound's amounts (not pitch, voice, performance or arpeggiator settings)
-				static const char *const pages[] = { "MIXER", "SHAPE", "FILTER1", "FILTER2", "AMP", "AMP EG", "EG1", "EG2", "EG3", "EG4",
-				                                     "LFO1", "LFO2", "LFO3", "LFO4", "MODEL OSC1", "MODEL OSC2", "DIST/WAH", "CHO/DLY", "REV/EQ" };
-				for (int p = 0; p < kPageCount; p++)
-				{
-					mutate_page_[p] = false;
-					for (const char *n : pages)
-						mutate_page_[p] = mutate_page_[p] || std::strcmp(kPageShort[p], n) == 0;
-				}
-				rng_ = std::uint32_t(std::chrono::steady_clock::now().time_since_epoch().count()) | 1u;
-			}
+			addParam(mpc::intParam("morph", "Morph", 0, 100, 0, "%"));
+			addParam(mpc::boolParam("capture", "Capture", false));
 			for (int s = 0; s < 2; s++)
 				for (int m = 0; m < 8; m++)
 					for (int k = 0; k < 16; k++)
@@ -627,10 +625,6 @@ public:
 		}
 #endif
 		log_path_ = (std::filesystem::path(mpc::contentFolder()) / "midi_log.txt").string();
-		log_thread_ = std::thread([this] { log_loop(); });
-		port_thread_ = std::thread([this] { port_loop(); });
-		if (numParams() != kNumParams)   // the index constants above must match the declarations
-			std::fprintf(stderr, "KP Sim Prophetic: %d parameters declared, %d expected\n", numParams(), kNumParams);
 
 		std::string err;
 		ok_ = synth_.load(mpc::contentFolder(), err);
@@ -681,6 +675,13 @@ public:
 			v[kOsc2Model] = float(kp::prm::model_of(oscset, 2));
 			addProgram(synth_.program_name(p).c_str(), v);
 		}
+		// Morph To: Capture 1-4, then the programs (their count is known now); the last parameter
+		addParam(mpc::intParam("morph_to", "Morph To", 0, kCaptures + std::max(0, synth_.program_count()) - 1, 0));
+		if (numParams() != kNumParams)   // the index constants above must match the declarations
+			std::fprintf(stderr, "KP Sim Prophetic: %d parameters declared, %d expected\n", numParams(), kNumParams);
+		// the threads read parameters: started once all are declared
+		log_thread_ = std::thread([this] { log_loop(); });
+		port_thread_ = std::thread([this] { port_loop(); });
 	}
 
 	// after a state or preset load (audio thread, before the next block): keep the loaded arpeggiator values
@@ -737,6 +738,20 @@ public:
 			const int m = os < 0 ? 0 : kp::prm::model_of(os, s + 1);
 			const int t = m > 0 && m < 8 ? helper_target_[s][m][k] : -1;
 			out = t >= 0 ? kp::prm::text(kp::prm::kDefs[t], raw_of(t)) : "-";
+			return true;
+		}
+		if (index == kMorph)
+		{
+			out = std::to_string(int(std::lround(plain))) + "%";
+			return true;
+		}
+		if (index == kMorphTo)   // Capture 1-4 (and whether it holds a sound), then the programs by name
+		{
+			const int v = int(std::lround(plain));
+			if (v < kCaptures)
+				out = "Capture " + std::to_string(v + 1) + (read_captures()[size_t(v)].base >= 0 ? "" : " -");
+			else
+				out = v - kCaptures < synth_.program_count() ? synth_.program_name(v - kCaptures) : "-";
 			return true;
 		}
 		if (index >= kFollowCtl1 && index < kFollowCtl1 + 16)   // the followed control's own text
@@ -809,12 +824,24 @@ public:
 	// version 2: version, program the edits are relative to, the loaded program's Performance Editor
 	// Define (80 bytes), the 10 arpeggio patterns (10 x 128)
 	static constexpr size_t kExtraV2 = 8 + 80 + 10 * 128;
+	// then (0.3) Morph's captures: "CAPT", and per slot its program (int32, -1 none) and the raw values (int16 each)
+	static constexpr size_t kCaptureBytes = 4 + size_t(kCaptures) * (4 + 2 * size_t(kp::prm::kCount));
 	void saveExtraState(std::vector<uint8_t> &out) override
 	{
 		const int pending = restore_program_.load();
 		const int32_t v[2] = { 2, pending >= 0 ? pending : applied_program_ };
-		out.resize(kExtraV2);
+		out.resize(kExtraV2 + kCaptureBytes);
 		std::memcpy(out.data(), v, sizeof v);
+		const auto caps = captures_staged_.load() ? staged_captures_ : read_captures();
+		std::uint8_t *c = out.data() + kExtraV2;
+		std::memcpy(c, "CAPT", 4);
+		c += 4;
+		for (const Capture &k : caps)
+		{
+			std::memcpy(c, &k.base, 4);
+			std::memcpy(c + 4, k.raw.data(), 2 * k.raw.size());
+			c += 4 + 2 * k.raw.size();
+		}
 		if (staged_valid_.load())   // a loaded state not yet applied by the audio thread: save that one
 		{
 			std::memcpy(out.data() + 8, staged_extra_.data(), staged_extra_.size());
@@ -839,6 +866,19 @@ public:
 			}
 			if ((v[0] == 1 || v[0] == 2) && v[1] >= 0)
 				restore_program_.store(v[1]);
+			std::array<Capture, kCaptures> caps{};   // none in an older project: the slots are empty
+			if (v[0] == 2 && size >= kExtraV2 + kCaptureBytes && std::memcmp(data + kExtraV2, "CAPT", 4) == 0)
+			{
+				const std::uint8_t *c = data + kExtraV2 + 4;
+				for (Capture &k : caps)
+				{
+					std::memcpy(&k.base, c, 4);
+					std::memcpy(k.raw.data(), c + 4, 2 * k.raw.size());
+					c += 4 + 2 * k.raw.size();
+				}
+			}
+			staged_captures_ = caps;
+			captures_staged_.store(true);
 		}
 	}
 
@@ -866,7 +906,6 @@ public:
 			load_hold_ = int(0.5 * (ctx.sampleRate > 0 ? ctx.sampleRate : 44100.0));   // Engine Load keeps its value for 0.5 s
 			host_program_ = currentProgram();
 			load_program(restore, true);            // project: program, then its edited values
-			forget_mutations();                     // (Mutate's steps are not saved; what they did is, as edits)
 			if (staged_valid_.exchange(false))      // and its Define edits and arpeggio patterns
 			{
 				for (int k = 0; k < 80; k++)
@@ -883,19 +922,14 @@ public:
 		{
 			host_program_ = currentProgram();       // preset chosen on the host
 			load_program(host_program_, false);     // the program's own values
-			forget_mutations();
 		}
 		if (revert_volume_.exchange(false))
 			set(kVolume, user_volume_.load());      // the master volume is not part of a program
-		for (const int want = getInt(kMutate); mutate_level_ != want;)   // Mutate turned (screen, Q-Link, CC, automation)
-		{
-			if (mutate_level_ < want)
-				mutate_step();
-			else
-				unmutate_step();
-		}
+		if (captures_staged_.exchange(false))       // a project's captures (loadExtraState)
+			write_captures(staged_captures_);
 		model_helpers_in();
 		follow_helpers_in();
+		morph_update();
 		sync_edits();
 		sync_controllers();
 		model_helpers_out();
@@ -1016,6 +1050,8 @@ private:
 	{
 		if (p < 0 || p >= synth_.program_count())
 			return;
+		if (synth_.layer())
+			synth_.set_layer(false);   // Morph's second layer starts again with the next block
 		applied_program_ = p;
 		helpers_fresh_ = true;   // the model helpers take the program's values, nothing is written back this block
 		restoring_ = keep_values;
@@ -1190,69 +1226,169 @@ private:
 		return p.kind == K::Int ? std::round(x) : x;
 	}
 
-	// Mutate, one step up: about a third of the numeric program parameters on Mutate's pages (mutate_page_; on the
-	// MODEL pages the active models') each move by a random step of up to 12% of their range (at least 1). Choice
-	// lists (structure: types, sources, waves, switches), parameters with fewer than 10 values, note numbers (key
-	// ranges) and Out Level stay. Each change is kept (index, before, after) so the step can be taken back.
-	void mutate_step()
+	// Morph: the value engine A (the voices you play) gets for parameter i, from your value a and the target's b
+	// at Morph m. Numbers glide (a + (b - a) m). With the same OSC Set the models are the same, so their
+	// parameters glide too and the choices switch at 50%. With different OSC Sets a second layer of voices
+	// plays the target (morph_update): engine A keeps its own models and choices, the second its own, and
+	// the two crossfade; without a spare voice for it (Voices above 4) the choices that are not the models'
+	// switch at 50% and the models stay yours.
+	static int glide(int a, int b, float m) { return int(std::lround(float(a) + float(b - a) * m)); }
+	int engine_a_value(int i) const
 	{
-		int used = mutate_start_[size_t(mutate_level_)];
-		const int end = used + kMutateMax;
-		auto next = [this] {   // xorshift32
-			rng_ ^= rng_ << 13;
-			rng_ ^= rng_ >> 17;
-			rng_ ^= rng_ << 5;
-			return rng_;
-		};
-		for (int p = 0; p < kPageCount; p++)
+		const int a = raw_of(i);
+		if (morph_m_ <= 0.0f || target_base_ < 0)
+			return a;
+		const kp::prm::Def &d = kp::prm::kDefs[i];
+		const bool choice = d.fmt == kp::prm::Fmt::Choice, model = d.model != kp::prm::kNone;
+		const int b = target_raw_[size_t(i)];
+		if (morph_same_set_)
+			return choice ? (morph_m_ >= 0.5f ? b : a) : glide(a, b, morph_m_);
+		if (model)
+			return a;
+		if (choice)
+			return synth_.layer() || morph_m_ < 0.5f ? a : b;
+		return glide(a, b, morph_m_);
+	}
+	// the second layer's: the target's models and choices, the same gliding numbers
+	int engine_b_value(int i) const
+	{
+		const kp::prm::Def &d = kp::prm::kDefs[i];
+		if (d.fmt == kp::prm::Fmt::Choice || d.model != kp::prm::kNone)
+			return target_raw_[size_t(i)];
+		return glide(raw_of(i), target_raw_[size_t(i)], morph_m_);
+	}
+
+	// Morph, each block before the edits go out: Capture, the target, the second layer and its gains
+	void morph_update()
+	{
+		const int os = osc_set_index();
+		if (getBool(kCapture))   // the sound you play into the capture slot Morph To shows (a program: Capture 1)
 		{
-			if (!mutate_page_[p])
-				continue;
-			for (int k = 0; k < 16; k++)
+			set(kCapture, 0.0f);
+			const int to = getInt(kMorphTo), slot = to < kCaptures ? to : 0;
+			auto c = captures_;
+			c[size_t(slot)].base = applied_program_;
+			for (int i = 0; i < kp::prm::kCount; i++)
+				c[size_t(slot)].raw[size_t(i)] = std::int16_t(raw_of(i));
+			write_captures(c);
+			if (to != slot)
+				set(kMorphTo, float(slot));
+		}
+		const int to = getInt(kMorphTo);
+		const std::uint32_t seq = capture_seq_.load(std::memory_order_relaxed);
+		if (to != target_key_ || (to < kCaptures && seq != target_seq_))   // a new target
+		{
+			target_key_ = to;
+			target_seq_ = seq;
+			target_base_ = -1;
+			if (to < kCaptures)
 			{
-				const int t = page_target(p, k), i = t - kFirstProgParam;
-				if (i < 0 || i >= kp::prm::kCount)
-					continue;
-				const kp::prm::Def &d = kp::prm::kDefs[i];
-				if (d.fmt == kp::prm::Fmt::Choice || d.fmt == kp::prm::Fmt::Note || std::strcmp(d.name, "Out Level") == 0)
-					continue;
-				const mpc::Param &pr = param(t);
-				if (pr.max - pr.min < 9.0f || next() % 3 != 0)   // a handful of values: modes, and one step would be > 12%
-					continue;
-				const int most = std::max(1, int(0.12f * (pr.max - pr.min)));
-				int step = int(next() % std::uint32_t(2 * most)) - most;   // -most .. most-1, then 0 -> most
-				if (step == 0)
-					step = most;
-				const float before = get(t), after = std::clamp(std::round(before) + float(step), pr.min, pr.max);
-				if (after == before || used >= end)
-					continue;
-				mutate_changes_[size_t(used++)] = { std::uint16_t(t), before, after };
-				set(t, after);
+				const Capture &c = captures_[size_t(to)];
+				if (c.base >= 0 && c.base < synth_.program_count())
+				{
+					target_base_ = c.base;
+					for (int i = 0; i < kp::prm::kCount; i++)
+						target_raw_[size_t(i)] = c.raw[size_t(i)];
+				}
 			}
+			else if (to - kCaptures < synth_.program_count())
+			{
+				target_base_ = to - kCaptures;
+				for (int i = 0; i < kp::prm::kCount; i++)
+					target_raw_[size_t(i)] = preset_raw_[size_t(target_base_)][size_t(i)];
+			}
+			if (synth_.layer())
+				synth_.set_layer(false);   // restarted below with the new target
 		}
-		mutate_start_[size_t(++mutate_level_)] = used;
-	}
-
-	// Mutate, one step down: the last step's changes go back, newest first, each only where the parameter still
-	// has the value the step gave it (an edit made since stays)
-	void unmutate_step()
-	{
-		if (mutate_level_ == 0)
+		morph_m_ = float(getInt(kMorph)) / 100.0f;
+		morph_same_set_ = target_base_ >= 0 && target_raw_[size_t(os)] == raw_of(os);
+		const bool want = target_base_ >= 0 && !morph_same_set_ && morph_m_ > 0.0f;
+		if (want && !synth_.layer() && synth_.set_layer(true))
+			start_layer();
+		else if (!want && synth_.layer())
+			synth_.set_layer(false);   // its notes released, faded out over 20 ms
+		if (!synth_.layer())
 			return;
-		for (int i = mutate_start_[size_t(mutate_level_)] - 1; i >= mutate_start_[size_t(mutate_level_ - 1)]; i--)
+		const float h = morph_m_ * 1.5707963f;   // equal power
+		synth_.set_layer_gains(std::cos(h), std::sin(h));
+		const int nv = synth_.voices();
+		synth_.only(nv, 2 * nv);
+		for (int i = 0; i < kp::prm::kCount; i++)
 		{
-			const MutateChange &c = mutate_changes_[size_t(i)];
-			if (get(c.index) == c.after)
-				set(c.index, c.before);
+			if (i == os)
+				continue;
+			const int v = engine_b_value(i);
+			if (v == b_baseline_[size_t(i)])
+				continue;
+			b_baseline_[size_t(i)] = v;
+			if (synth_.param_active(i))
+				synth_.set_param(i, v);
 		}
-		mutate_level_--;
+		synth_.only_from(0);
 	}
 
-	// a new program or a project: Mutate's steps are forgotten (what they did stays, as edits) and it reads 0
-	void forget_mutations()
+	// the second layer's voices take the target: its program (and OSC Set), what is not part of a program as the
+	// voices you play have it, their controllers, and the keys held now (at about 0 gain: no click)
+	void start_layer()
 	{
-		mutate_level_ = 0;
-		set(kMutate, 0.0f);
+		const int nv = synth_.voices(), os = osc_set_index();
+		synth_.only(nv, 2 * nv);
+		synth_.program(target_base_);
+		for (int i = 0; i < kp::prm::kCount; i++)
+			b_baseline_[size_t(i)] = preset_raw_[size_t(target_base_)][size_t(i)];
+		if (target_raw_[size_t(os)] != b_baseline_[size_t(os)])   // a capture whose OSC Set is not its program's
+		{
+			synth_.set_param(os, target_raw_[size_t(os)]);
+			for (int i = 0; i < kp::prm::kCount; i++)
+				b_baseline_[size_t(i)] = synth_.param(i);
+		}
+		if (transpose_ >= -12 && transpose_ <= 12)
+			synth_.set_transpose(transpose_);
+		if (transpose_pos_ >= 0)
+			synth_.set_transpose_position(transpose_pos_);
+		if (master_tune_ >= -100 && master_tune_ <= 100)
+			synth_.set_master_tune(master_tune_);
+		if (dlyrev_ >= 0)
+			synth_.set_delay_reverb(dlyrev_ != 0);
+		for (int k = 0; k < 12; k++)
+			if (user_scale_[k] != 0 && user_scale_[k] >= -100 && user_scale_[k] <= 100)
+				synth_.set_user_scale(1, k, user_scale_[k]);
+		for (int k = 0; k < 128; k++)
+			if (user_scale2_[k] != 0 && user_scale2_[k] >= -100 && user_scale2_[k] <= 100)
+				synth_.set_user_scale(2, k, user_scale2_[k]);
+		for (int k = 0; k < kp::pe::kKnobs; k++)
+			if (knob_ctl_[k] >= 0)
+				synth_.set_knob_assign(k, knob_ctl_[k]);
+		for (int k = 0; k < 9; k++)
+			synth_.set_program_extra(kp::Synth::kExtraFirst + k, ca_shown_[k]);
+		synth_.midi_cc(65, porta_ ? 127 : 0);
+		synth_.only_from(0);
+		synth_.match_controllers(nv);
+		for (int n = 0; n < 128; n++)
+			if (held_[n])
+				synth_.layer_note_on(n, note_vel_[size_t(n)] ? note_vel_[size_t(n)] : 100);
+	}
+
+	// the captures, written by the audio thread under a sequence lock (odd while writing) so the state save
+	// (another thread) copies a whole set
+	void write_captures(const std::array<Capture, kCaptures> &c)
+	{
+		capture_seq_.fetch_add(1, std::memory_order_acq_rel);
+		captures_ = c;
+		capture_seq_.fetch_add(1, std::memory_order_acq_rel);
+	}
+	std::array<Capture, kCaptures> read_captures() const
+	{
+		for (;;)
+		{
+			const std::uint32_t a = capture_seq_.load(std::memory_order_acquire);
+			if (a & 1u)
+				continue;
+			const auto c = captures_;
+			std::atomic_thread_fence(std::memory_order_acquire);
+			if (capture_seq_.load(std::memory_order_relaxed) == a)
+				return c;
+		}
 	}
 
 	// Transpose with Transp Pos Post-KBD: the notes Prophetic receives are its keyboard, so they move before
@@ -1457,6 +1593,9 @@ private:
 	// Send every parameter that differs from what the engine holds (cheap: one compare each).
 	void sync_edits()
 	{
+		const bool layered = synth_.layer();   // Morph's second layer keeps its own program and edits
+		if (layered)
+			synth_.only(0, synth_.voices());
 		const int os = osc_set_index();
 		const int oscset = raw_of(os);
 		if (oscset != baseline_[os])
@@ -1477,7 +1616,7 @@ private:
 		{
 			if (i == os)
 				continue;
-			const int v = raw_of(i);
+			const int v = engine_a_value(i);   // your value, or Morph's blend
 			if (v == baseline_[i])
 				continue;
 			baseline_[i] = v;
@@ -1518,6 +1657,8 @@ private:
 			else
 				knob_moved(k, v);
 		}
+		if (layered)
+			synth_.only_from(0);   // what follows is not part of a program: every voice
 		restoring_ = false;
 		const bool porta = getBool(kPorta);
 		if (porta != porta_)
@@ -2062,6 +2203,7 @@ private:
 			{
 				synth_.note_on(n, ev.velocity());
 				held_[n] = true;
+				note_vel_[size_t(n)] = std::uint8_t(ev.velocity());
 			}
 		}
 		else if (st == 0x80 || (st == 0x90 && ev.velocity() == 0))
@@ -2119,10 +2261,7 @@ private:
 		{
 			const int p = bank_ * 64 + (ev.data[1] & 63);
 			if (p < synth_.program_count())
-			{
 				load_program(p, false);
-				forget_mutations();
-			}
 		}
 	}
 
@@ -2178,18 +2317,17 @@ private:
 	int last_key_ = -1;
 	static constexpr std::int8_t kKeyUp = -1, kKeyDropped = -2;
 	std::array<std::int8_t, 128> key_note_ = [] { std::array<std::int8_t, 128> a{}; a.fill(kKeyUp); return a; }();   // per key: the note it plays
-	bool mutate_page_[kPageCount] = {};   // the pages Mutate moves
-	std::uint32_t rng_ = 1;
-	// Mutate's steps: each step's changes (parameter, value before, value after), step k's from
-	// mutate_start_[k] to mutate_start_[k + 1]; mutate_level_ steps are applied
-	struct MutateChange
-	{
-		std::uint16_t index;
-		float before, after;
-	};
-	std::array<MutateChange, size_t(kMutateSteps) * kMutateMax> mutate_changes_{};
-	std::array<int, kMutateSteps + 1> mutate_start_{};
-	int mutate_level_ = 0;
+	// Morph: the capture slots, the ones a project brought (applied by the audio thread), the target and the
+	// second layer
+	std::array<Capture, kCaptures> captures_{}, staged_captures_{};
+	std::atomic<std::uint32_t> capture_seq_{ 0 };
+	std::atomic<bool> captures_staged_{ false };
+	std::array<int, kp::prm::kCount> target_raw_{}, b_baseline_{};
+	int target_base_ = -1, target_key_ = -1;
+	std::uint32_t target_seq_ = ~0u;
+	float morph_m_ = 0.0f;
+	bool morph_same_set_ = true;
+	std::array<std::uint8_t, 128> note_vel_{};   // the velocity each held note started with (the second layer's)
 	std::array<std::atomic<std::uint32_t>, 3> midi_log_{};   // status | d1 << 8 | d2 << 16 | size << 24
 	int midi_count_ = 0;
 	static constexpr std::uint32_t kLogRing = 8192;
@@ -2274,6 +2412,7 @@ public:
 		return n;
 	}
 	int test_port_state() const { return port_state_.load(); }
+	int test_loaded_voices() const { return synth_.loaded_voices(); }
 #endif
 
 private:
@@ -2303,9 +2442,11 @@ VstIntPtr prophecy_dispatcher(AEffect *e, VstInt32 op, VstInt32 index, VstIntPtr
 	}
 #if defined(_WIN32)
 	if (op == effVendorSpecific && e != nullptr && e->object != nullptr &&
-	    (index == kTestPortIn || index == kTestPortOut || index == kTestPortState))
+	    (index == kTestPortIn || index == kTestPortOut || index == kTestPortState || index == kTestVoices))
 	{
 		auto *p = static_cast<Prophecy *>(static_cast<mpc::Plugin *>(e->object));
+		if (index == kTestVoices)
+			return p->test_loaded_voices();
 		if (index == kTestPortIn)
 		{
 			p->test_port_in(std::uint32_t(value));

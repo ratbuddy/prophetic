@@ -812,81 +812,201 @@ int main(int argc, char **argv)
 		check(kept == moved, "a Transpose change while a key is held does not change or hang its note");
 	}
 	{
-		// Mutate (PLAY > PERF), 0..32 steps: each step up moves about a third of the program's sound amounts by up to
-		// 12% of their range (choice lists, note numbers and Out Level stay); each step down takes the last step back,
-		// except where the parameter was edited since; 0 is the program as it was. A new program or a project: 0 again
-		Instance a(entry);
-		a.disp(effSetProgram, 0, 0);
-		a.run(0.3);
-		const int first = a.param("Volume") + 2, count = 525;   // the program parameters: after Volume and Engine Load
-		auto snap = [&](Instance &x) {
-			std::vector<float> v(count);
-			for (int i = 0; i < count; i++)
-				v[size_t(i)] = x.e->getParameter(x.e, first + i);
-			return v;
+		// Morph (PLAY > PERF / MORPH): Capture keeps the sound you play; Morph blends from your sound (0%) to
+		// Morph To's (100%). The same OSC Set: one engine, the numbers glide. A different one: a second voice plays
+		// the target and the two crossfade. Every instance below runs the same time before its note, so the
+		// engines' free-running parts agree and the output can be compared sample for sample.
+		auto loaded = [](std::initializer_list<Instance *> xs) {   // each instance loads its other voices in the background
+			for (Instance *x : xs)
+				for (int i = 0; i < 3000 && x->disp(effVendorSpecific, 0x4b50766c) < 8; i++)
+					std::this_thread::sleep_for(std::chrono::milliseconds(10));
 		};
-		const int mut = a.param("Mutate"), type = a.param("F1 Type"), oscset = a.param("OSC Set"), out = a.param("Out Level");
-		auto turn = [&](Instance &x, int steps) {
-			x.e->setParameter(x.e, mut, float(steps) / 32.0f);
-			x.run(0.02);
-		};
-		const auto s0 = snap(a);
-		const std::string type0 = a.display(type), osc0 = a.display(oscset), out0 = a.display(out);
-		turn(a, 1);
-		const auto s1 = snap(a);
-		int moved = 0, wild = 0;
-		for (int i = 0; i < count; i++)
-			if (s1[size_t(i)] != s0[size_t(i)])
+		auto note_out = [](Instance &x) {
+			x.midi(0x90, 60, 100);
+			std::vector<float> o;
+			float *out[2] = { x.l.data(), x.r.data() };
+			for (int k = int(0.6 * 44100 / 128); k > 0; k--)
 			{
-				moved++;
-				if (std::fabs(s1[size_t(i)] - s0[size_t(i)]) > 0.125f)   // normalised: more than 12% of the range
-					wild++;
+				x.e->processReplacing(x.e, nullptr, out, 128);
+				o.insert(o.end(), x.l.begin(), x.l.end());
 			}
-		turn(a, 3);
-		const auto s3 = snap(a);
-		const bool kept_choices = a.display(type) == type0 && a.display(oscset) == osc0 && a.display(out) == out0;
-		turn(a, 1);
-		const auto back1 = snap(a);
-		turn(a, 0);
-		const auto back0 = snap(a);
-		std::printf("     Mutate 0 -> 1: %d of %d program parameters moved (%d by more than 12%%); -> 3 -> 1: as at 1: %s; -> 0: as at 0: %s; F1 Type, OSC Set, Out Level kept: %s\n",
-		            moved, count, wild, back1 == s1 ? "yes" : "no", back0 == s0 ? "yes" : "no", kept_choices ? "yes" : "no");
-		check(moved >= 10 && wild == 0 && s3 != s1, "each Mutate step up moves program amounts by up to 12% of their range");
-		check(back1 == s1 && back0 == s0, "turning Mutate down takes its steps back; at 0 the program is exactly as it was");
-		check(kept_choices, "Mutate leaves choices (filter type, OSC Set) and Out Level alone");
-		// an edit made since a step stays when the step is taken back
-		turn(a, 1);
-		const auto m1 = snap(a);
-		int edited = -1;
-		for (int i = 0; i < count && edited < 0; i++)
-			if (m1[size_t(i)] != s0[size_t(i)])
-				edited = i;
-		const float mine = m1[size_t(edited)] > 0.5f ? 0.05f : 0.95f;
-		a.e->setParameter(a.e, first + edited, mine);
-		a.run(0.02);
-		const float mine_shown = a.e->getParameter(a.e, first + edited);
-		turn(a, 0);
-		const auto e0 = snap(a);
-		int others = 0;
-		for (int i = 0; i < count; i++)
-			if (i != edited && e0[size_t(i)] != s0[size_t(i)])
-				others++;
-		std::printf("     Mutate 1, then parameter %d edited by hand, Mutate 0: it keeps the edit: %s; others back: %s\n", first + edited,
-		            e0[size_t(edited)] == mine_shown ? "yes" : "no", others == 0 ? "yes" : "no");
-		check(e0[size_t(edited)] == mine_shown && others == 0, "taking a step back leaves a parameter edited since it alone");
-		// a new program, and a project: Mutate reads 0 again and the sound it made stays (as edits)
-		turn(a, 2);
-		const auto s2 = snap(a);
-		const auto saved = a.chunk();
-		Instance b(entry);
-		b.disp(effSetChunk, 0, VstIntPtr(saved.size()), (void *)saved.data());
-		b.run(0.3);
-		const std::string bmut = b.display(mut);
-		const bool same = snap(b) == s2;
-		a.disp(effSetProgram, 0, 1);
-		a.run(0.3);
-		std::printf("     Mutate 2, saved: restored Mutate %s, sound as saved: %s; program changed: Mutate %s\n", bmut.c_str(), same ? "yes" : "no", a.display(mut).c_str());
-		check(bmut == "0" && same && a.display(mut) == "0", "a project keeps what Mutate did and reads 0; a new program reads 0");
+			x.midi(0x80, 60, 0);
+			x.run(0.3);
+			return o;
+		};
+		auto diff = [](const std::vector<float> &u, const std::vector<float> &v) {
+			double d = 0;
+			for (size_t i = 0; i < u.size() && i < v.size(); i++)
+				d = std::max(d, double(std::fabs(u[i] - v[i])));
+			return d;
+		};
+		auto peak = [](const std::vector<float> &u) {
+			double p = 0;
+			for (float v : u)
+				p = std::max(p, double(std::fabs(v)));
+			return p;
+		};
+		Instance probe(entry);
+		const int count = probe.e->numPrograms, to_max = 4 + count - 1;
+		const int morph = probe.param("Morph"), capture = probe.param("Capture"), to = probe.param("Morph To");
+		const int cut = probe.param("F1 Cutoff"), reso = probe.param("F1 Reso"), oscset = probe.param("OSC Set");
+		auto set_to = [&](Instance &x, int v) { x.e->setParameter(x.e, to, float(v) / float(to_max)); };
+		// 1. the same OSC Set: program 0 captured, then edited; Morph 100% sounds like program 0, 0% like the edits
+		auto edited = [&](Instance &x, bool cap, int m) {
+			x.disp(effSetProgram, 0, 0);
+			x.run(0.3);
+			if (cap)
+				x.e->setParameter(x.e, capture, 1.0f);
+			x.run(0.05);
+			if (m >= 0)
+			{
+				x.e->setParameter(x.e, cut, 0.2f);
+				x.e->setParameter(x.e, reso, 0.8f);
+			}
+			x.run(0.05);
+			if (m > 0)
+				x.e->setParameter(x.e, morph, float(m) / 100.0f);
+			x.run(0.5);
+		};
+		Instance a1(entry), plain(entry), edits(entry), a0(entry), half(entry), undo(entry);
+		loaded({ &a1, &plain, &edits, &a0, &half, &undo });
+		{   // the two edits made and set back by hand, no Morph
+			undo.disp(effSetProgram, 0, 0);
+			undo.run(0.3);
+			const float c0 = undo.e->getParameter(undo.e, cut), r0 = undo.e->getParameter(undo.e, reso);
+			undo.run(0.05);
+			undo.e->setParameter(undo.e, cut, 0.2f);
+			undo.e->setParameter(undo.e, reso, 0.8f);
+			undo.run(0.05);
+			undo.e->setParameter(undo.e, cut, c0);
+			undo.e->setParameter(undo.e, reso, r0);
+			undo.run(0.5);
+		}
+		edited(a1, true, 100);
+		edited(plain, false, -1);   // program 0 as it is
+		edited(edits, false, 0);    // the edits, no Morph
+		edited(a0, true, 0);        // captured, edited, Morph 0
+		edited(half, true, 50);
+		const std::string shown_to = a1.display(to), shown_cut = a1.display(cut), edits_cut = edits.display(cut);
+		const auto o1 = note_out(a1), op = note_out(plain), oe = note_out(edits), o0 = note_out(a0), oh = note_out(half), ou = note_out(undo);
+		std::printf("     the two edits set back by hand (no Morph): difference from program 0 as it is %.3g; from Morph 100%%: %.3g\n", diff(ou, op), diff(ou, o1));
+		std::printf("     Capture, F1 Cutoff and Reso edited: Morph To \"%s\"; Morph 100%%: F1 Cutoff still shows %s (edited %s); difference from program 0 as it is %.3g; Morph 0%%: from the edits %.3g; 50%%: %.3g from 0%%, %.3g from 100%% (peak %.3f)\n",
+		            shown_to.c_str(), shown_cut.c_str(), edits_cut.c_str(), diff(o1, op), diff(o0, oe), diff(oh, o0), diff(oh, o1), peak(op));
+		check(shown_to == "Capture 1" && shown_cut == edits_cut, "Capture keeps the sound in Capture 1 and Morph To shows it; Morph leaves your settings as they are");
+		check(peak(op) > 1e-3 && o1 == ou && o0 == oe, "the same OSC Set: Morph 100% plays the captured sound (as setting it back by hand does), 0% yours, sample for sample");
+		check(diff(oh, o0) > 1e-3 && diff(oh, o1) > 1e-3, "Morph 50% is between the two");
+		// 2. a different OSC Set: a second voice plays the target and the two crossfade
+		probe.disp(effSetProgram, 0, 0);
+		probe.run(0.05);
+		const std::string set0 = probe.display(oscset);
+		int other = -1;
+		for (int q = 1; q < count && other < 0; q++)
+		{
+			probe.disp(effSetProgram, 0, q);
+			probe.run(0.02);
+			if (probe.display(oscset) != set0)
+				other = q;
+		}
+		auto toward = [&](Instance &x, int m) {
+			x.disp(effSetProgram, 0, 0);
+			x.run(0.3);
+			set_to(x, 4 + other);
+			x.run(0.05);
+			x.e->setParameter(x.e, morph, float(m) / 100.0f);
+			x.run(0.55);
+		};
+		Instance b100(entry), b0(entry), target(entry), mine(entry), sw(entry);
+		loaded({ &b100, &b0, &target, &mine, &sw });
+		toward(b100, 100);
+		toward(b0, 0);
+		for (Instance *x : { &target, &mine })   // the same blocks as toward()
+		{
+			x->disp(effSetProgram, 0, x == &target ? other : 0);
+			x->run(0.3);
+			x->run(0.05);
+			x->run(0.55);
+		}
+		const auto t100 = note_out(b100), t0 = note_out(b0), ot = note_out(target), om = note_out(mine);
+		// the second voice starts when Morph leaves 0, so its oscillators' and LFOs' phases differ from a fresh
+		// instance's: the same sound, not the same samples. Compared by spectrum (2048 samples from 0.2 s, Hann)
+		auto spectrum = [](const std::vector<float> &u) {
+			const int n = 2048, start = 8820;
+			const double tau = 2.0 * 3.14159265358979323846;
+			std::vector<double> mag(512);
+			for (int b = 1; b <= 512; b++)
+			{
+				double re = 0, im = 0;
+				for (int i = 0; i < n; i++)
+				{
+					const double x = (0.5 - 0.5 * std::cos(tau * i / (n - 1))) * u[size_t(start + i)];
+					re += x * std::cos(tau * b * i / n);
+					im -= x * std::sin(tau * b * i / n);
+				}
+				mag[size_t(b - 1)] = std::sqrt(re * re + im * im);
+			}
+			return mag;
+		};
+		auto similar = [](const std::vector<double> &x, const std::vector<double> &y) {
+			double d = 0, nx = 0, ny = 0;
+			for (size_t i = 0; i < x.size(); i++)
+			{
+				d += x[i] * y[i];
+				nx += x[i] * x[i];
+				ny += y[i] * y[i];
+			}
+			return nx > 0 && ny > 0 ? d / std::sqrt(nx * ny) : 0.0;
+		};
+		const auto s100 = spectrum(t100), st = spectrum(ot), sm = spectrum(om);
+		const double to_target = similar(s100, st), to_mine = similar(s100, sm), apart = similar(st, sm);
+		std::printf("     program %d (OSC Set %s, program 0: %s): Morph 100%%: spectrum like that program's %.3f, like program 0's %.3f (the two programs: %.3f); peak %.3f; Morph 0%%: from program 0 %.3g\n",
+		            other, target.display(oscset).c_str(), set0.c_str(), to_target, to_mine, apart, peak(ot), diff(t0, om));
+		check(other > 0 && peak(t100) > 1e-3 && to_target > 0.9 && to_target > to_mine + 0.1 && t0 == om,
+		      "a different OSC Set: Morph 100% sounds as the target program (a second voice), 0% as yours");
+		// a sweep 0 -> 100% while the note holds: no jump (the largest step between samples, against the endpoints')
+		sw.disp(effSetProgram, 0, 0);
+		sw.run(0.3);
+		set_to(sw, 4 + other);
+		sw.run(0.05);
+		sw.midi(0x90, 60, 100);
+		sw.run(0.3);
+		double step = 0, prev = 0;
+		float *out[2] = { sw.l.data(), sw.r.data() };
+		for (int k = 0; k <= 100; k++)
+		{
+			sw.e->setParameter(sw.e, morph, float(k) / 100.0f);
+			sw.e->processReplacing(sw.e, nullptr, out, 128);
+			for (int i = 0; i < 128; i++)
+			{
+				if (k > 0 || i > 0)
+					step = std::max(step, double(std::fabs(sw.l[size_t(i)] - prev)));
+				prev = sw.l[size_t(i)];
+			}
+		}
+		auto steps = [](const std::vector<float> &u) {
+			double d = 0;
+			for (size_t i = 1; i < u.size(); i++)
+				d = std::max(d, double(std::fabs(u[i] - u[i - 1])));
+			return d;
+		};
+		std::printf("     sweep 0 -> 100%% over 101 blocks: largest step between samples %.3g; program 0's own %.3g, the target's %.3g\n", step, steps(om), steps(ot));
+		check(step <= 1.5 * std::max(steps(om), steps(ot)), "a sweep across OSC Sets has no step larger than the two sounds' own");
+		// 3. Capture while Morph To is a program: Capture 1, and Morph To shows it; a project keeps captures and Morph
+		Instance c(entry);
+		c.disp(effSetProgram, 0, 0);
+		c.run(0.3);
+		set_to(c, 4 + other);
+		c.run(0.05);
+		c.e->setParameter(c.e, capture, 1.0f);
+		c.run(0.05);
+		const std::string after_cap = c.display(to);
+		c.e->setParameter(c.e, morph, 0.4f);
+		c.run(0.05);
+		const auto saved = c.chunk();
+		Instance d(entry);
+		d.disp(effSetChunk, 0, VstIntPtr(saved.size()), (void *)saved.data());
+		d.run(0.3);
+		std::printf("     Capture with Morph To on a program: Morph To \"%s\"; restored project: Morph To \"%s\", Morph %s\n", after_cap.c_str(), d.display(to).c_str(), d.display(morph).c_str());
+		check(after_cap == "Capture 1" && d.display(to) == "Capture 1" && d.display(morph) == "40%", "Capture on a program target uses Capture 1; a project keeps the captures and Morph");
 	}
 	{
 		// CC Mode (CC 119 0/1/2 or the parameter): relative encoders step from the parameter's own value
