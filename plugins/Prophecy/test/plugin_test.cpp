@@ -723,18 +723,18 @@ int main(int argc, char **argv)
 		Instance a(entry);
 		a.disp(effSetProgram, 0, 0);
 		a.run(0.3);
-		const int tr = a.param("Transpose");
-		std::string shown[3];
+		const int w1 = a.param("Wheel 1");
+		int shown[3] = {};
 		const int vals[3] = { 0, 64, 127 };
-		a.midi(0xB0, 118, 0);   // PLAY > PERF: control 7 is Transpose (-12..+12)
+		a.midi(0xB0, 118, 0);   // PLAY > PERF: control 13 is Wheel 1 (-64..+63)
 		for (int k = 0; k < 3; k++)
 		{
-			a.midi(0xB0, 108, vals[k]);
+			a.midi(0xB0, 114, vals[k]);
 			a.run(0.05);
-			shown[k] = a.display(tr);
+			shown[k] = std::atoi(a.display(w1).c_str());
 		}
-		std::printf("     PERF control 7 (CC 108) at 0, 64, 127: Transpose %s, %s, %s\n", shown[0].c_str(), shown[1].c_str(), shown[2].c_str());
-		check(shown[0] == "-12" && shown[1] == "+0" && shown[2] == "+12", "a range around 0 has 0 at CC value 64");
+		std::printf("     PERF control 13 (CC 114) at 0, 64, 127: Wheel 1 %d, %d, %d\n", shown[0], shown[1], shown[2]);
+		check(shown[0] == -64 && shown[1] == 0 && shown[2] == 63, "a range around 0 has 0 at CC value 64");
 		a.midi(0xB0, 118, 19);   // EG/LFO > LFO1: control 12 is empty
 		a.run(0.05);
 		std::vector<float> before(size_t(a.e->numParams));
@@ -753,6 +753,106 @@ int main(int argc, char **argv)
 			}
 		std::printf("     CC 118 19, CC 113 127 (LFO1 control 12, empty): parameters changed:%s\n", changed.empty() ? " none" : changed.c_str());
 		check(changed.empty(), "a CC for an empty slot changes no parameter");
+	}
+	{
+		// Transpose (the Prophecy's global Key Transpose, `90 vv` to the H8; not part of a program): with
+		// Transpose Position Post-KBD (the default) +12 on key 60 sounds sample for sample like key 72; Pre-TG shown
+		auto note = [&](int transpose, int key, int pos) {
+			Instance x(entry);
+			x.disp(effSetProgram, 0, 0);
+			x.e->setParameter(x.e, x.param("Transpose"), float(transpose + 12) / 24.0f);
+			x.e->setParameter(x.e, x.param("Transp Pos"), float(pos));
+			x.run(0.6);
+			x.midi(0x90, key, 100);
+			std::vector<float> o;
+			float *out[2] = { x.l.data(), x.r.data() };
+			for (int k = int(0.8 * 44100 / 128); k > 0; k--)
+			{
+				x.e->processReplacing(x.e, nullptr, out, 128);
+				o.insert(o.end(), x.l.begin(), x.l.end());
+			}
+			return o;
+		};
+		auto diff = [](const std::vector<float> &a, const std::vector<float> &b) {
+			double d = 0;
+			for (size_t i = 0; i < a.size() && i < b.size(); i++)
+				d = std::max(d, double(std::fabs(a[i] - b[i])));
+			return d;
+		};
+		const auto t12k60 = note(12, 60, 0), t0k72 = note(0, 72, 0), t0k60 = note(0, 60, 0), pre12k60 = note(12, 60, 1);
+		double peak = 0;
+		for (float v : t0k72)
+			peak = std::max(peak, double(std::fabs(v)));
+		std::printf("     Transpose +12 key 60 vs key 72: largest difference %.3g; vs key 60 untransposed: %.3g; Pre-TG +12 key 60 vs key 72: %.3g, vs Post-KBD: %.3g (peak %.3f)\n",
+		            diff(t12k60, t0k72), diff(t12k60, t0k60), diff(pre12k60, t0k72), diff(pre12k60, t12k60), peak);
+		check(peak > 1e-3 && t12k60 == t0k72 && diff(t12k60, t0k60) > 1e-3, "Transpose +12 (Post-KBD) plays key 60 exactly as key 72");
+		check(pre12k60 == t0k72, "Transpose +12 (Pre-TG) plays key 60 exactly as key 72 too");
+		// a Transpose change while a key is held: its note-off still ends the note it started
+		auto held = [&](bool change) {
+			Instance x(entry);
+			x.disp(effSetProgram, 0, 0);
+			x.run(0.6);
+			x.midi(0x90, 60, 100);
+			x.run(0.3);
+			if (change)
+				x.e->setParameter(x.e, x.param("Transpose"), 24.0f / 24.0f);   // +12
+			x.run(0.1);
+			x.midi(0x80, 60, 0);
+			std::vector<float> o;
+			float *out[2] = { x.l.data(), x.r.data() };
+			for (int k = int(2.0 * 44100 / 128); k > 0; k--)
+			{
+				x.e->processReplacing(x.e, nullptr, out, 128);
+				o.insert(o.end(), x.l.begin(), x.l.end());
+			}
+			return o;
+		};
+		const auto kept = held(false), moved = held(true);
+		std::printf("     key 60 held, Transpose 0 -> +12, released: largest difference %.3g from not changing it\n", diff(kept, moved));
+		check(kept == moved, "a Transpose change while a key is held does not change or hang its note");
+	}
+	{
+		// Mutate (PLAY > PERF): a press moves about a third of the program's sound amounts by up to 12% of their
+		// range; choice lists, note numbers and Out Level stay; loading the program again (another, then it) undoes it
+		Instance a(entry);
+		a.disp(effSetProgram, 0, 0);
+		a.run(0.3);
+		const int first = a.param("Volume") + 2, count = 525;   // the program parameters: after Volume and Engine Load
+		auto snap = [&] {
+			std::vector<float> v(count);
+			for (int i = 0; i < count; i++)
+				v[size_t(i)] = a.e->getParameter(a.e, first + i);
+			return v;
+		};
+		const auto before = snap();
+		const int mut = a.param("Mutate"), type = a.param("F1 Type"), oscset = a.param("OSC Set"), out = a.param("Out Level");
+		const std::string type0 = a.display(type), osc0 = a.display(oscset), out0 = a.display(out);
+		a.e->setParameter(a.e, mut, 1.0f);
+		a.run(0.05);
+		const auto after = snap();
+		int moved = 0, wild = 0;
+		for (int i = 0; i < count; i++)
+			if (after[size_t(i)] != before[size_t(i)])
+			{
+				moved++;
+				if (std::fabs(after[size_t(i)] - before[size_t(i)]) > 0.125f)   // normalised: more than 12% of the range
+					wild++;
+			}
+		const bool up = a.e->getParameter(a.e, mut) < 0.5f;
+		a.e->setParameter(a.e, mut, 1.0f);
+		a.run(0.05);
+		const auto again = snap();
+		a.disp(effSetProgram, 0, 1);   // the program again: another, then this one
+		a.run(0.3);
+		a.disp(effSetProgram, 0, 0);
+		a.run(0.3);
+		const auto undone = snap();
+		std::printf("     Mutate: %d of %d program parameters moved (%d by more than 12%%), button up again: %s; F1 Type %s -> %s, OSC Set %s -> %s, Out Level %s -> %s; a second press moved more: %s; the program again restores it: %s\n",
+		            moved, count, wild, up ? "yes" : "no", type0.c_str(), a.display(type).c_str(), osc0.c_str(), a.display(oscset).c_str(),
+		            out0.c_str(), a.display(out).c_str(), again != after ? "yes" : "no", undone == before ? "yes" : "no");
+		check(moved >= 10 && wild == 0 && up, "Mutate moves program amounts by up to 12% of their range, and the button comes back up");
+		check(a.display(type) == type0 && a.display(oscset) == osc0 && a.display(out) == out0, "Mutate leaves choices (filter type, OSC Set) and Out Level alone");
+		check(again != after && undone == before, "another press mutates again; choosing the program again undoes it");
 	}
 	{
 		// CC Mode (CC 119 0/1/2 or the parameter): relative encoders step from the parameter's own value

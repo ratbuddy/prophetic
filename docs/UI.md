@@ -32,12 +32,33 @@ Q-Links (knobs set to the program) are the PERF page's.
 | PERF row | Controls |
 |---|---|
 | 1 | Perf Knob 1-4 |
-| 2 | Perf Knob 5, Volume, Transpose, Voices |
+| 2 | Perf Knob 5, Volume, Mutate, Voices |
 | 3 | PE1-4 On |
 | 4 | Wheel 1, Wheel 2, Wheel 3 (log), Ribbon (log: X position, Z pressure) |
 
 Moved off PERF: Portamento and OSC Set to OSC > VOICE (in place of the display-only OSC1/OSC2 Model, which stay
-parameters for the model pages' show/hide), Idle Sleep to MIX > MIXER beside Engine Load, Out Level (also on FX > REV/EQ).
+parameters for the model pages' show/hide), Idle Sleep to MIX > MIXER beside Engine Load, Out Level (also on FX > REV/EQ),
+Transpose to PLAY > MIDI with Transpose Position (the MPC's own track Transpose does the same for any plugin).
+
+### Mutate (plugin parameter 808)
+
+A button: each press nudges about a third of the program's numeric amounts on the MIXER, SHAPE, FILTER, AMP, EG,
+LFO, MODEL (the active models) and FX pages by a random step of up to 12% of the parameter's range (at least one
+step). Choice lists (types, sources, waves, switches), parameters with fewer than 10 values, note numbers (key
+ranges) and Out Level stay, so the program keeps its structure, its key ranges and its loudness. The moves are edits
+like any other: projects keep them, and loading the program again (another, then this one) undoes them. The button
+comes back up by itself, so a Q-Link, automation or a page CC (value 64 and up) presses it too. `plugin_test`: one
+press moved 60 of the 525 program parameters, none by more than 12% of its range; filter type, OSC Set and Out Level
+stayed; a second press moved more; loading the program again restored every value.
+
+### Transpose
+
+Transpose (-12..+12 semitones) is the Prophecy's global Key Transpose, not part of a program. On the Prophecy its
+default position, Post-KBD, moves what its own keyboard plays and leaves MIDI input alone; Prophetic has no keyboard
+of its own, so up to 0.2.0 the knob did nothing (`plugin_test`: +12 on key 60 sounded like key 60). Prophetic now takes
+the notes it receives as its keyboard: Post-KBD moves them before the arpeggiator and the engine, Pre-TG leaves them
+and the engine moves its tone generator. Either way +12 on key 60 now sounds sample for sample like key 72, and a
+Transpose change while a key is held leaves that note alone (its note-off ends the note it started).
 
 ## Controllers (plugin parameters 732-736)
 
@@ -96,7 +117,7 @@ A setup for the Intech EN16 (16 relative encoders, its pushes as the 8 keys): [E
 
 | Rule | What happens |
 |---|---|
-| Absolute (CC Mode, the default) | 0..127 spans the control's range; a range around 0 (Transpose, intensities, Wheel 1 / 3) has 0 at 64; a choice list takes equal shares of 0..127; a switch is on from 64 |
+| Absolute (CC Mode, the default) | 0..127 spans the control's range; a range around 0 (intensities, Wheel 1 / 3) has 0 at 64; a choice list takes equal shares of 0..127; a switch is on from 64 |
 | Rel 64 (binary offset) | 64 + n is n steps up, 64 - n n steps down, from the parameter's own value: no jump after a page or program change. One step is one number or one choice-list entry (1/127 of the range for Volume and Master Tune); a switch turns on going up, off going down; the value stops at the ends |
 | Rel 2s (two's complement) | the same, with 1..63 up and 127..65 down (127 = one step down) |
 | CC 119 | sets CC Mode: 0 Absolute, 1 Rel 64, 2 Rel 2s; other values are ignored. CC Mode is saved with the project |
@@ -117,6 +138,7 @@ A setup for the Intech EN16 (16 relative encoders, its pushes as the 8 keys): [E
 | MIDI Port | Off (default), In, In+Out: Prophetic's own MIDI port (below) |
 | MIDI In 1-3, MIDI Log | the last messages received, the track's and the port's; MIDI Log writes them to `Content/midi_log.txt` |
 | Follow Page | the page PLAY > FOLLOW shows; set by the last control or page turned on either grid |
+| Transpose, Transp Pos | the notes Prophetic receives, up or down 12 semitones (below, "Transpose"); global, not part of a program |
 
 ### The own MIDI port
 
@@ -158,7 +180,7 @@ page and, on the MODEL pages, model) and value, and its knob and Q-Link turn it 
 working from a controller.
 
 `plugin_test`: a CC edit on FILTER1 and on MODEL > OSC1 (Brass) gives the same value and, one block later, the same
-sound sample for sample as the screen edit; Transpose reads -12, +0, +12 at 0, 64, 127; a CC for an empty slot
+sound sample for sample as the screen edit; Wheel 1 reads -64, 0, +63 at 0, 64, 127; a CC for an empty slot
 changes no parameter; CC 119 sets CC Mode (64 leaves it); in Rel 64 F1 Cutoff goes 50, +3 -1 to 52, +6 to 58, in
 Rel 2s 127, 1, 1 to 59, and stops at 99; F1 Type steps one entry and back; a project keeps CC Mode. CC 118 11 sets
 Grid A Page and FOLLOW to FILTER1, whose control 2 reads "CUTOFF" with F1 Cutoff's value and, turned to 0, sets it;

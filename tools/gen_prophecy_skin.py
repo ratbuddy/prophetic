@@ -80,7 +80,7 @@ KEYS = [("PLAY", ["PERF", "DEFINE", "ARP/GLB", "MIDI", "FOLLOW"]),   # MIDI, FOL
         ("FX", ["DIST/WAH", "CHO/DLY", "REV/EQ"])]
 
 PERF = ["Perf Knob 1", "Perf Knob 2", "Perf Knob 3", "Perf Knob 4",
-        "Perf Knob 5", "Volume", "Transpose", "Voices",
+        "Perf Knob 5", "Volume", "Mutate", "Voices",
         "PE1 On", "PE2 On", "PE3 On", "PE4 On",
         "Wheel 1", "Wheel 2", "Wheel 3", "Ribbon"]
 VOICE = ["Porta SW", "Porta Mode", "Porta Time", "Porta VelCtl",
@@ -89,7 +89,7 @@ VOICE = ["Porta SW", "Porta Mode", "Porta Time", "Porta VelCtl",
          "AT Bend", "Noise LPF", "Noise LPF KT", "OSC Set"]
 MIDI_PAGE = ["Grid A Page", "Grid B Page", "CC Mode", "MIDI Port",
              "MIDI In 1", "MIDI In 2", "MIDI In 3", "MIDI Log",
-             "Follow Page", None, None, None,
+             "Follow Page", "Transpose", "Transp Pos", None,
              None, None, None, None]
 REMOTE = ("MIDI", "FOLLOW")   # pages about the controllers, not of the sound: not reachable by CC 118
 NEW_TEXT = {
@@ -466,8 +466,9 @@ def build_pages(base, params_by_name, slots, remote=True):
                 pages.append({"key": key, "name": sub, "subs": subs, "controls": model_page(sub, base, params_by_name, ctl, slots),
                               "model": params_by_name["%s Model" % sub]})
                 continue
-            if sub == "PERF":
-                spec = [ctl.get(n, {"param": n}) for n in PERF]
+            if sub == "PERF":   # a switch not on the base pages (Mutate) is a button
+                spec = [ctl.get(n) or ({"param": n, "widget": "switch"} if params_by_name.get(n, {}).get("kind") == "bool" else {"param": n})
+                        for n in PERF]
             elif sub == "MIDI":
                 spec = []
                 for n in MIDI_PAGE:
@@ -475,8 +476,9 @@ def build_pages(base, params_by_name, slots, remote=True):
                         spec.append({"widget": "empty"})
                     elif n in ctl:
                         spec.append(ctl[n])
-                    elif params_by_name[n]["kind"] == "choice":
-                        spec.append({"param": n, "widget": "slider", "overlay": "menu"})
+                    elif params_by_name[n]["kind"] == "choice":   # up to 4 choices: buttons, if the captions fit
+                        many = len(params_by_name[n]["choices"]) > 4
+                        spec.append({"param": n, "widget": "slider", "overlay": "menu"} if many else {"param": n, "widget": "switch"})
                     else:
                         spec.append({"param": n, "widget": "knob"})
             elif sub == "VOICE":

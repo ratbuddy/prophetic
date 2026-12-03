@@ -79,7 +79,7 @@ The five PE knobs and four PE sets (`engine/src/control/perf.h`), reimplemented 
 | 2-526 | the 525 program parameters, table order | raw Prophecy values; choices by name |
 | 527 | Porta SW | CC65, stored per program |
 | 528-529 | OSC1 Model / OSC2 Model | display only, follow OSC Set; drive the model pages' visibility |
-| 530 | Transpose | global (not changed by presets) |
+| 530 | Transpose | global (not changed by presets), on PLAY > MIDI; with Transp Pos Post-KBD the plugin moves the notes it receives (its keyboard), Pre-TG the engine (`90 vv`); either way +12 on key 60 = key 72 sample for sample |
 | 531-542 | Arp On, Arp Pattern (Up..Random, Pat1-5), Arp Octave, Arp Latch, Arp KeySync, Arp Step, Arp Gate (1-100 %, 101 Step), Arp Velocity (0 Key, 1-127, 128 Step), Arp Sort, Arp Zone Lo, Arp Zone Hi, Arp BPM | global; native arpeggiator (`engine/src/arp.h`); the 10 patterns' data from your ic12 (korgpro20 0x3E542); selecting a pattern loads its Step / Sort / zone / Velocity / Gate; checked against the oracle (`reference/wsl/arp_expect.py` -> `engine/test/arp_test`: 26 scenarios equal); also NRPN 00 01..00 05 |
 | 543-547 | Perf Knob 1-5 | on a program change they show the position that agrees best with the program's own values (`Synth::program_knob_match`; the stored position need not, as the V55 applies a knob's sets only when it moves), and the engine takes it as its knob position with nothing applied, so the sound stays the program's; turning one edits its PE sets' parameters (shown in those parameters); CC19..23 |
 | 548-551 | PE1 On - PE4 On | set by each program; NRPN 00 06..00 09 |
@@ -89,7 +89,7 @@ The five PE knobs and four PE sets (`engine/src/control/perf.h`), reimplemented 
 | 566-567 | Arp Vel Ctrl, Arp Gate Ctrl | global Arpeggiator Controller Assign: Off (default), PBend, ATouch, CC#0..95 |
 | 568-569 | Arp Vel Int, Arp Gate Int | the selected pattern's Controller Intensity, -99..+99 (loaded with the pattern) |
 | 570-574 | Knob1 Ctrl - Knob5 Ctrl | global Knob Controller Assign: Off, PBend+/-, PBend+, PBend-, ATouch, CC#0..95 (default CC#19..23) |
-| 575 | Transp Pos | global Transpose Position (Post-KBD, Pre-TG): `a0 vv` |
+| 575 | Transp Pos | global Transpose Position (Post-KBD, Pre-TG): `a0 vv`; on PLAY > MIDI |
 | 576-703 | User2 C-1 - User2 G9 | global User Scale 2, -100..+100 cents per note (Scale Type User2): `b0 01 kk vv` |
 | 704-712 | Wheel1 Ctrl, Wheel2 Ctrl, Wheel3+ Ctrl, Wheel3- Ctrl, RibbonX Ctrl, RibbonZ Ctrl, Pedal Ctrl, Foot SW, RibX Center | per program: Controller Assignment (dump bytes 435..443); reassigning resets the old controller to 0 and the next program change resets the edited ones (measured) |
 | 713-718 | PE Ed Set, PE Ed Knob, PE Param, PE Left, PE Right, PE Curve | Performance Editor Define (DEFINE page): select a set and knob, edit its PE number (shown by the parameter it edits), left / right % and curve; per program, from the next knob move (the knob routine reads Left / Right / Curve live; the V55 refreshes its cached PE number on a panel edit); saved with projects |

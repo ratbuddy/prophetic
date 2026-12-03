@@ -377,7 +377,9 @@ public:
 	static constexpr int kFollowPage = kMidiPort + 1;
 	static constexpr int kFollowCtl1 = kFollowPage + 1;
 	static constexpr int kFollowName1 = kFollowCtl1 + 16;
-	static constexpr int kNumParams = kFollowName1 + 16;
+	// Mutate (PLAY > PERF): a press nudges about a third of the program's sound amounts at random (mutate())
+	static constexpr int kMutate = kFollowName1 + 16;
+	static constexpr int kNumParams = kMutate + 1;
 	enum PortMode { kPortOff, kPortIn, kPortInOut };
 	// MIDI control of the skin's pages: CC 102-117 turn the 16 controls of the page CC 118 picks (page_cc)
 	static constexpr int kCcFirst = 102, kCcPage = 118, kCcModeCc = 119;
@@ -561,6 +563,19 @@ public:
 					const std::string id = "fn_" + std::to_string(k), name = "Follow Name " + std::to_string(k);
 					addParam(mpc::intParam(id.c_str(), name.c_str(), 0, kPageCount * 8 - 1, 0));
 				}
+			}
+			addParam(mpc::boolParam("mutate", "Mutate", false));
+			{
+				// Mutate's pages: the sound's amounts (not pitch, voice, performance or arpeggiator settings)
+				static const char *const pages[] = { "MIXER", "SHAPE", "FILTER1", "FILTER2", "AMP", "AMP EG", "EG1", "EG2", "EG3", "EG4",
+				                                     "LFO1", "LFO2", "LFO3", "LFO4", "MODEL OSC1", "MODEL OSC2", "DIST/WAH", "CHO/DLY", "REV/EQ" };
+				for (int p = 0; p < kPageCount; p++)
+				{
+					mutate_page_[p] = false;
+					for (const char *n : pages)
+						mutate_page_[p] = mutate_page_[p] || std::strcmp(kPageShort[p], n) == 0;
+				}
+				rng_ = std::uint32_t(std::chrono::steady_clock::now().time_since_epoch().count()) | 1u;
 			}
 			for (int s = 0; s < 2; s++)
 				for (int m = 0; m < 8; m++)
@@ -868,6 +883,11 @@ public:
 		}
 		if (revert_volume_.exchange(false))
 			set(kVolume, user_volume_.load());      // the master volume is not part of a program
+		if (getBool(kMutate))                       // a press (screen, Q-Link, CC): mutate, and the button is up again
+		{
+			set(kMutate, 0.0f);
+			mutate();
+		}
 		model_helpers_in();
 		follow_helpers_in();
 		sync_edits();
@@ -1163,6 +1183,46 @@ private:
 			x = p.min + (p.max - p.min) * float(v) / 127.0f;
 		return p.kind == K::Int ? std::round(x) : x;
 	}
+
+	// Mutate: about a third of the numeric program parameters on Mutate's pages (mutate_page_; on the MODEL pages
+	// the active models') each move by a random step of up to 12% of their range (at least 1). Choice lists
+	// (structure: types, sources, waves, switches), parameters with fewer than 10 values, note numbers (key
+	// ranges) and Out Level stay. Like any edit, loading the program again (another, then this one) undoes it.
+	void mutate()
+	{
+		auto next = [this] {   // xorshift32
+			rng_ ^= rng_ << 13;
+			rng_ ^= rng_ >> 17;
+			rng_ ^= rng_ << 5;
+			return rng_;
+		};
+		for (int p = 0; p < kPageCount; p++)
+		{
+			if (!mutate_page_[p])
+				continue;
+			for (int k = 0; k < 16; k++)
+			{
+				const int t = page_target(p, k), i = t - kFirstProgParam;
+				if (i < 0 || i >= kp::prm::kCount)
+					continue;
+				const kp::prm::Def &d = kp::prm::kDefs[i];
+				if (d.fmt == kp::prm::Fmt::Choice || d.fmt == kp::prm::Fmt::Note || std::strcmp(d.name, "Out Level") == 0)
+					continue;
+				const mpc::Param &pr = param(t);
+				if (pr.max - pr.min < 9.0f || next() % 3 != 0)   // a handful of values: modes, and one step would be > 12%
+					continue;
+				const int most = std::max(1, int(0.12f * (pr.max - pr.min)));
+				int step = int(next() % std::uint32_t(2 * most)) - most;   // -most .. most-1, then 0 -> most
+				if (step == 0)
+					step = most;
+				set(t, std::clamp(std::round(get(t)) + float(step), pr.min, pr.max));
+			}
+		}
+	}
+
+	// Transpose with Transp Pos Post-KBD: the notes Prophetic receives are its keyboard, so they move before
+	// the arpeggiator and the engine (the engine moves only Pre-TG, as the Prophecy's tone generator does)
+	int keyboard_shift() const { return getInt(kTransposePos) == 0 ? getInt(kTranspose) : 0; }
 
 	// a parameter's value as an absolute CC value (cc_plain the other way): what the grids' LED rings show
 	static int cc_abs(const mpc::Param &p, float x)
@@ -1613,6 +1673,7 @@ private:
 	void panic()
 	{
 		stop_arp();
+		key_note_.fill(kKeyUp);
 		for (int n = 0; n < 128; n++)
 			if (held_[n]) { synth_.note_off(n); held_[n] = false; }
 		synth_.midi_cc(123, 0);
@@ -1944,34 +2005,53 @@ private:
 			// polyphonic aftertouch (the MPC's pads): one voice: the pressure on the last key played is
 			// the Prophecy's aftertouch; more voices: each pad's pressure goes to the voice playing it
 			kp::Synth::KnobMoves m;
+			const int key = ev.data[1] & 127;
 			if (synth_.voices() > 1)
-				synth_.poly_pressure(ev.data[1] & 127, ev.data[2], &m);
-			else if ((ev.data[1] & 127) == last_key_)
+				synth_.poly_pressure(key_note_[key] >= 0 ? key_note_[key] : key, ev.data[2], &m);
+			else if (key == last_key_)
 				synth_.aftertouch(ev.data[2], &m);
 			apply_moves(m);
 			return;
 		}
 		if (ev.isNoteOn())
 		{
+			// the note this key plays (Transpose Post-KBD), kept until its note-off: a Transpose change
+			// while it is held must not leave it hanging; a key moved outside 0..127 plays nothing
+			const int key = ev.note() & 127, n = key + keyboard_shift();
+			key_note_[key] = std::int8_t(n >= 0 && n <= 127 ? n : kKeyDropped);
+			if (key_note_[key] == kKeyDropped)
+				return;
 			gate_target_ = 1.0f;   // a note after a Stop: sound again
 			synth_.set_muted(false);
-			if (!arp_.note_on(arp_set_, ev.note(), ev.velocity()))
+			if (!arp_.note_on(arp_set_, n, ev.velocity()))
 			{
-				synth_.note_on(ev.note(), ev.velocity());
-				held_[ev.note() & 127] = true;
+				synth_.note_on(n, ev.velocity());
+				held_[n] = true;
 			}
 		}
 		else if (st == 0x80 || (st == 0x90 && ev.velocity() == 0))
 		{
-			if (!arp_.note_off(arp_set_, ev.note()))
+			const int key = ev.note() & 127;
+			int n = key_note_[key];
+			key_note_[key] = kKeyUp;
+			if (n == kKeyDropped)
+				return;
+			if (n < 0)   // no note-on seen for it: as the key is now
 			{
-				synth_.note_off(ev.note(), st == 0x80 ? ev.data[2] : 0);   // release velocity
-				held_[ev.note() & 127] = false;
+				n = key + keyboard_shift();
+				if (n < 0 || n > 127)
+					return;
+			}
+			if (!arp_.note_off(arp_set_, n))
+			{
+				synth_.note_off(n, st == 0x80 ? ev.data[2] : 0);   // release velocity
+				held_[n] = false;
 			}
 		}
 		else if (ev.isAllNotesOff())
 		{
 			stop_arp();
+			key_note_.fill(kKeyUp);
 			for (int n = 0; n < 128; n++)
 				if (held_[n]) { synth_.note_off(n); held_[n] = false; }
 			synth_.midi_cc(ev.data[1], 0);   // and the Prophecy's own All Notes Off / All Sound Off
@@ -2058,6 +2138,10 @@ private:
 	bool porta_ = false;
 	bool held_[128] = {};
 	int last_key_ = -1;
+	static constexpr std::int8_t kKeyUp = -1, kKeyDropped = -2;
+	std::array<std::int8_t, 128> key_note_ = [] { std::array<std::int8_t, 128> a{}; a.fill(kKeyUp); return a; }();   // per key: the note it plays
+	bool mutate_page_[kPageCount] = {};   // the pages Mutate moves
+	std::uint32_t rng_ = 1;
 	std::array<std::atomic<std::uint32_t>, 3> midi_log_{};   // status | d1 << 8 | d2 << 16 | size << 24
 	int midi_count_ = 0;
 	static constexpr std::uint32_t kLogRing = 8192;

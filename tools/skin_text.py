@@ -123,7 +123,9 @@ INT_OF = "How much that source changes {what}."
 EXPLICIT = {
     # PLAY > PERF
     "Volume": ("VOLUME", "Master volume. It stays where you set it when you change programs."),
-    "Transpose": ("TRANSPOSE", "Shifts every note up or down in semitones."),
+    "Transpose": ("TRANSPOSE", "Shifts every note you play up or down in semitones (12 is an octave). Not part of a program: it stays when you change programs."),
+    "Transp Pos": ("TRANSPOSE POS", "Post-KBD: Transpose moves the notes Prophetic receives, before the arpeggiator. Pre-TG: it moves the sound engine instead. Both sound the same for single notes."),
+    "Mutate": ("MUTATE", "Each press nudges about a third of the program's filter, envelope, LFO, mixer, model and effect amounts by up to 12% at random. To undo, pick another program, then this one."),
     "Voices": ("VOICES", "How many notes can play at once. Each voice is a whole Prophecy engine, so more voices use more CPU."),
     "Porta SW": ("PORTAMENTO", "Portamento (glide between notes) on or off."),
     "OSC Set": ("OSC SET", "The pair of oscillator models in slots 1 and 2."),

@@ -65,7 +65,7 @@ static const char *const kPageShort[kPageCount] = {
 static const int kPageModelSlot[kPageCount] = { 0, 0, 0, 0, 0, 0, 0, 1, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
 // kPageSlots[page][slot]: the plugin parameter (by name) the control edits
 static const char *const kPageSlots[kPageCount][16] = {
-	{ "Perf Knob 1", "Perf Knob 2", "Perf Knob 3", "Perf Knob 4", "Perf Knob 5", "Volume", "Transpose", "Voices", "PE1 On", "PE2 On", "PE3 On", "PE4 On", "Wheel 1", "Wheel 2", "Wheel 3", "Ribbon X" },   // 0 PLAY > PERF
+	{ "Perf Knob 1", "Perf Knob 2", "Perf Knob 3", "Perf Knob 4", "Perf Knob 5", "Volume", "Mutate", "Voices", "PE1 On", "PE2 On", "PE3 On", "PE4 On", "Wheel 1", "Wheel 2", "Wheel 3", "Ribbon X" },   // 0 PLAY > PERF
 	{ "PE Ed Set", "PE Ed Knob", "PE Param", "PE Curve", "PE Left", "PE Right", "Arp Type", "Arp Oct Alt", "Pat Ed Step", "Pat Tone", "Pat Velocity", "Pat Gate", "Pat Offset", "MIDI In 1", "MIDI In 2", "MIDI Log" },   // 1 PLAY > DEFINE
 	{ "Arp On", "Arp Pattern", "Arp Octave", "Arp Step", "Arp Gate", "Arp Velocity", "Arp Latch", "Arp KeySync", "Arp Sort", "Arp Zone Lo", "Arp Zone Hi", "Arp BPM", "Master Tune", "Dly/Rev On", "Arp Vel Int", "Arp Gate Int" },   // 2 PLAY > ARP/GLB
 	{ "O1 Octave", "O1 Semi", "O1 Fine", "O1 FreqOfs", "O2 Octave", "O2 Semi", "O2 Fine", "O2 FreqOfs", "O1 P.LFO", "O1 P.LFOInt", "O1 P.ModSrc", "O1 P.ModInt", "O2 P.LFO", "O2 P.LFOInt", "O2 P.ModSrc", "O2 P.ModInt" },   // 3 OSC > OSC
@@ -94,7 +94,7 @@ static const char *const kPageSlots[kPageCount][16] = {
 };
 // kPageLabels[page][slot]: the control's label on the screen (nullptr on the MODEL pages: kModelLabels)
 static const char *const kPageLabels[kPageCount][16] = {
-	{ "PERF KNOB 1", "PERF KNOB 2", "PERF KNOB 3", "PERF KNOB 4", "PERF KNOB 5", "VOLUME", "TRANSPOSE", "VOICES", "PE1 ON", "PE2 ON", "PE3 ON", "PE4 ON", "WHEEL 1", "WHEEL 2", "WHEEL 3 (LOG)", "RIBBON (LOG)" },   // 0
+	{ "PERF KNOB 1", "PERF KNOB 2", "PERF KNOB 3", "PERF KNOB 4", "PERF KNOB 5", "VOLUME", "MUTATE", "VOICES", "PE1 ON", "PE2 ON", "PE3 ON", "PE4 ON", "WHEEL 1", "WHEEL 2", "WHEEL 3 (LOG)", "RIBBON (LOG)" },   // 0
 	{ "EDIT PE SET", "EDIT PE KNOB", "PE PARAMETER", "PE CURVE", "PE VALUE AT 0", "PE VALUE AT 127", "ARP TYPE", "ARP OCT ALT", "EDIT STEP", "STEP TONE", "STEP VELOCITY", "STEP GATE", "STEP OFFSET", "MIDI IN 1", "MIDI IN 2", "MIDI LOG" },   // 1
 	{ "ARP ON", "ARP PATTERN", "ARP OCTAVE", "ARP STEP", "ARP GATE", "ARP VELOCITY", "ARP LATCH", "ARP KEY SYNC", "ARP SORT", "ARP ZONE LOW", "ARP ZONE HIGH", "ARP BPM", "MASTER TUNE", "DELAY/REV ON", "ARP VEL INT", "ARP GATE INT" },   // 2
 	{ "OSC1 OCTAVE", "OSC1 SEMITONE", "OSC1 FINE", "OSC1 FREQ OFS", "OSC2 OCTAVE", "OSC2 SEMITONE", "OSC2 FINE", "OSC2 FREQ OFS", "OSC1 PITCH LFO", "OSC1 P.LFO INT", "OSC1 P.MOD SRC", "OSC1 P.MOD INT", "OSC2 PITCH LFO", "OSC2 P.LFO INT", "OSC2 P.MOD SRC", "OSC2 P.MOD INT" },   // 3
