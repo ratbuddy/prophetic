@@ -640,8 +640,8 @@ public:
 			synth_.load_user_sysex((std::filesystem::path(mpc::contentFolder()) / "User").string(), &report);
 			// Edits, controllers and notes reach each engine as fast as its DSPs take them, not at the
 			// Prophecy's 31.25 kbaud (a Morph sweep edits a couple of hundred parameters every block); a
-			// program's burst keeps the UART's pace, which the firmware needs (Synth::set_link_bytes)
-			synth_.set_link_bytes(64);
+			// program's burst goes a byte every 3 frames, 0.036 s (Synth::set_link_bytes, set_burst_gap)
+			synth_.set_link_bytes(64, 2);
 			synth_.load_voices_async();   // the other voices load in the background (Voices takes them as they arrive)
 			if (!report.empty())
 				std::fprintf(stderr, "KP Sim Prophetic: User SysEx\n%s", report.c_str());
@@ -949,7 +949,7 @@ public:
 			write_captures(staged_captures_);
 		model_helpers_in();
 		follow_helpers_in();
-		morph_update();
+		morph_update(ctx.numFrames);
 		sync_edits();
 		sync_controllers();
 		model_helpers_out();
@@ -1388,7 +1388,7 @@ private:
 	}
 
 	// Morph, each block before the edits go out: Capture, the target, the second layer and its gains
-	void morph_update()
+	void morph_update(int frames)
 	{
 		if (getBool(kSave))   // a press: the sound you play into a SysEx file (written by the log thread)
 		{
@@ -1410,7 +1410,11 @@ private:
 		}
 		const int to = getInt(kMorphTo);
 		const std::uint32_t seq = capture_seq_.load(std::memory_order_relaxed);
-		if (to != target_key_ || (to < kCaptures && seq != target_seq_))   // a new target
+		bool retarget = false;
+		const int nv0 = synth_.voices();
+		// a new target; while the second layer still takes in the last one's program (a quick turn of Morph To),
+		// the newest waits for it: the programs passed over are never sent
+		if ((to != target_key_ || (to < kCaptures && seq != target_seq_)) && !(synth_.layer() && synth_.queued_bytes(nv0, 2 * nv0) > 0))
 		{
 			target_key_ = to;
 			target_seq_ = seq;
@@ -1431,8 +1435,7 @@ private:
 				for (int i = 0; i < kp::prm::kCount; i++)
 					target_raw_[size_t(i)] = preset_raw_[size_t(target_base_)][size_t(i)];
 			}
-			if (synth_.layer())
-				synth_.set_layer(false);   // restarted below with the new target
+			retarget = synth_.layer();   // the second layer takes the new program below, without stopping first
 		}
 		morph_m_ = float(getInt(kMorph)) / 100.0f;
 		morph_same_set_ = target_base_ >= 0 && target_raw_[size_t(os)] == raw_of(os);
@@ -1442,6 +1445,8 @@ private:
 			start_layer();
 		else if (!want && synth_.layer())
 			synth_.set_layer(false);   // its notes released, faded out over 20 ms
+		else if (want && retarget)
+			start_layer();   // a program change ends a held note (measured): the held keys start again right behind it
 		if (!synth_.layer())
 			return;
 		// the oscillator lanes (OSC1, OSC2, sub, noise): a slot whose models differ crossfades at equal power
@@ -1451,8 +1456,16 @@ private:
 		const float c = morph_m_ >= 1.0f ? 0.0f : std::cos(h), sn = morph_m_ >= 1.0f ? 1.0f : std::sin(h);   // 100%: the target's alone
 		const bool x1 = slot_differs(1), x2 = slot_differs(2);
 		const float m = morph_m_ > 1.0f ? 1.0f : morph_m_;
+		// The second layer is silent while it takes in a program (start_layer) and for 30 ms after its last byte:
+		// its oscillator outputs, which your filters take, jump when the firmware loads a program (measured: a step
+		// of 0.458 against the sounds' own 0.007). The new program's note starts about 0.1 s after the last byte.
+		if (synth_.queued_bytes(synth_.voices(), 2 * synth_.voices()) > 0)
+			b_settle_ = 0;
+		else if (b_settle_ < kSettleFrames)
+			b_settle_ += frames;
+		const float b_on = b_settle_ >= kSettleFrames ? 1.0f : 0.0f;
 		const float ga[5] = { x1 ? c : 1.0f, x2 ? c : 1.0f, 1.0f, 1.0f, chains ? 1.0f - m : 1.0f };
-		const float gb[5] = { x1 ? sn : 0.0f, x2 ? sn : 0.0f, 0.0f, 0.0f, chains ? m : 0.0f };
+		const float gb[5] = { x1 ? sn * b_on : 0.0f, x2 ? sn * b_on : 0.0f, 0.0f, 0.0f, chains ? m * b_on : 0.0f };
 		synth_.set_layer_gains(ga, gb);
 		const int nv = synth_.voices();
 		synth_.only(nv, 2 * nv);
@@ -1474,6 +1487,7 @@ private:
 	// voices you play have it, their controllers, and the keys held now (at about 0 gain: no click)
 	void start_layer()
 	{
+		b_settle_ = 0;   // silent until its program has arrived (morph_update)
 		const int nv = synth_.voices(), os = osc_set_index();
 		synth_.only(nv, 2 * nv);
 		synth_.program(target_base_);
@@ -2472,6 +2486,9 @@ private:
 	std::uint32_t target_seq_ = ~0u;
 	float morph_m_ = 0.0f;
 	bool morph_same_set_ = true;
+	// frames (host rate) since the second layer's last V55 byte went out; it is heard from kSettleFrames (about 30 ms)
+	static constexpr int kSettleFrames = 1440;
+	int b_settle_ = kSettleFrames;
 	std::array<std::uint8_t, 128> note_vel_{};   // the velocity each held note started with (the second layer's)
 	// Save: the dump the audio thread built, waiting for the log thread; the number of the last file written
 	// (0 none yet, -1 it could not be written)

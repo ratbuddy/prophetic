@@ -42,9 +42,9 @@ public:
 	// by tests (load_all).
 	void load_voices_async();
 	void load_all();   // the same, on this thread (tests, tools)
-	// Every voice's V55 -> H8 link (Synth::set_link_bytes), the voices still loading included. Call before
-	// load_voices_async and before the audio thread runs.
-	void set_link_bytes(int n);
+	// Every voice's V55 -> H8 link (Synth::set_link_bytes, set_burst_gap), the voices still loading included.
+	// Call before load_voices_async and before the audio thread runs.
+	void set_link_bytes(int n, int burst_gap = 16);
 	int loaded_voices() const { return loaded_.load(std::memory_order_acquire); }
 
 	// Active voices (1..the loaded ones). Lowering it releases the notes of the voices dropped and
@@ -80,6 +80,14 @@ public:
 	}
 	void layer_note_on(int note, int velocity);   // the second layer only: a key already held in the first
 	int active() const { return layer_ ? 2 * voices_ : voices_; }
+	// V55 bytes voices first..last-1 still have to send (the most of them): a program still on its way. Audio thread.
+	std::uint64_t queued_bytes(int first, int last) const
+	{
+		std::uint64_t n = 0;
+		for (int k = first < 0 ? 0 : first; k < last && k < kMaxVoices; k++)
+			n = v_[k]->queued_bytes() > n ? v_[k]->queued_bytes() : n;
+		return n;
+	}
 
 	// Notes: voice allocation (a free voice, the one released longest ago, a voice just added
 	// counting as just released; if none is free, the one holding its note longest). One voice:
@@ -137,7 +145,7 @@ private:
 	std::array<std::unique_ptr<Synth>, kMaxVoices> v_;
 	std::string dir_, user_dir_;
 	std::atomic<int> loaded_{ 0 };
-	std::atomic<int> link_bytes_{ 0 };
+	std::atomic<int> link_bytes_{ 0 }, burst_gap_{ 16 };
 	std::atomic<bool> quit_{ false };
 	std::thread loader_;
 	int voices_ = 1;

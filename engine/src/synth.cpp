@@ -1147,7 +1147,7 @@ void Synth::control_frame()
 		if (b >= 0)
 		{
 			ctl_->uart_byte(std::uint8_t(b));
-			byte_gap_ = kFramesPerUartByte;
+			byte_gap_ = link_bytes_ > 0 ? burst_gap_ : kFramesPerUartByte;
 		}
 	}
 	if (frame_ % ctl::H8Control::kFramesPerTick == 0)

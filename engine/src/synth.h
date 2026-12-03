@@ -168,6 +168,10 @@ public:
 	// with the oracle captures); n > 0 (at most 256) hands the H8 up to n queued bytes every frame while every DSP's
 	// host-port queue is short, except a program's burst and an OSC Set's record, which keep the UART's pace.
 	void set_link_bytes(int n) { link_bytes_ = n < 0 ? 0 : (n > 256 ? 256 : n); }
+	// With the fast link, the frames between a program burst's bytes (16, the default: the UART's pace). 2 sends a
+	// burst in 0.036 s instead of 0.2 s and sounds the same (128 programs: the differences are those of loading the
+	// same program 0.17 s later, LFOs at another phase); a whole burst in one frame changes programs' sound.
+	void set_burst_gap(int frames) { burst_gap_ = frames < 0 ? 0 : (frames > 16 ? 16 : frames); }
 	std::uint64_t dropped_writes() const { return ctl_->dropped_writes; }   // diagnostics
 	std::uint64_t queued_bytes() const { return pushed_ - popped_; }         // diagnostics: V55 bytes not yet sent
 	bool sleeping() const { return sleeping_.load(std::memory_order_relaxed); }
@@ -281,6 +285,7 @@ private:
 	std::uint64_t frame_ = 0;
 	int byte_gap_ = 0;
 	int link_bytes_ = 0;
+	int burst_gap_ = 16;   // frames a byte while the fast link paces a program's burst
 	double load_ = 0;
 	bool idle_sleep_ = false, muted_ = false;
 	std::atomic<bool> sleeping_{ false };

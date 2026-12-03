@@ -80,8 +80,24 @@ and noise in all 12 OSC Sets, measured; the mixer levels act on the filter DSP, 
 
 The second engine starts with the target's program (and a capture's edits), what is not part of a program as the
 voices you play have it (transpose, tuning, user scales, delay/reverb, knob assignments, Controller Assignment,
-portamento), their controllers, and the keys held now (its oscillators at zero gain, so no click). A program change or
-project load stops it and Morph starts it again on the next block. Why not blend the oscillators' formulas: each OSC Set
+portamento), their controllers, and the keys held now. A program change or project load stops it and Morph starts it
+again on the next block. A new Morph To goes to the running second engine (its program, then the held keys again: on
+the Prophecy a program change ends a held note, measured), without stopping it first. It is silent while it takes in a
+program and for 30 ms after the last byte, as its oscillator outputs jump when the firmware loads a program (a step of
+0.458 against the sounds' own 0.007, heard through your filters); the new note starts about 0.1 s after the last byte.
+While it still takes in one program, a newer Morph To waits for it, so turning Morph To through many programs sends
+only the one it rests on. A program's burst goes a byte every 3 frames, 0.036 s instead of the UART's 0.2 s
+(`Synth::set_burst_gap(2)`; over 128 programs the sound differs only as loading the same program 0.17 s later does, the
+firmware's free-running LFOs at another phase).
+
+| A new Morph To at 100%, a note held (`plugin_test`) | Before | Now |
+|---|---|---|
+| Sounds as the new target | 0.30 s | 0.15 s |
+| Near silent on the way | 0.10 s | 0.05 s |
+| Largest step between samples | not measured (the second engine was stopped and faded out first) | 0.201, the new pluck note's own attack (0.156 played alone); without the 30 ms of silence 0.458 |
+| Morph To turned through 20 programs in 58 ms | each program sent in turn (with today's 0.036 s bursts and no waiting: the last one sounds 0.80 s after the last step) | the last one sounds 0.20 s after the last step |
+
+Why not blend the oscillators' formulas: each OSC Set
 is one of the ROM's 12 DSP1 programs driving both slots, with the H8 computing its coefficients for one set at a time,
 and two different models share no parameters to interpolate; mixing the two oscillators' outputs ahead of one mixer and
 filter is what the second engine's oscillator DSP does, with the Prophecy's own code.

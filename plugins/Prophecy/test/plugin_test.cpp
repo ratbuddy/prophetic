@@ -1104,6 +1104,129 @@ int main(int argc, char **argv)
 			std::printf("     held note, Morph 0 -> 100%% -> 0 toward program %d in 0.6 s: the next 10 s against the note never morphed: spectrum %.3f, level %+.2f dB\n",
 			            other, same, db);
 			check(same > 0.95 && std::fabs(db) < 2.0, "after Morph goes up and back to 0, a held note sounds as it did");
+			// 2d. a held note at Morph 100%, Morph To changed from program `other` to `third`: how soon the note
+			// sounds as `third` (50 ms windows against `third` alone, steady)
+			{
+				Instance sw2(entry), ref3(entry);
+				loaded({ &sw2, &ref3 });
+				sw2.disp(effSetProgram, 0, 0);
+				sw2.run(0.3);
+				set_to(sw2, 4 + other);
+				sw2.run(0.05);
+				sw2.e->setParameter(sw2.e, morph, 1.0f);
+				sw2.run(0.3);
+				sw2.midi(0x90, 60, 100);
+				sw2.run(1.0);
+				ref3.disp(effSetProgram, 0, third);
+				ref3.run(0.3);
+				ref3.midi(0x90, 60, 100);
+				ref3.run(1.0);
+				std::vector<float> o3;
+				float *ro[2] = { ref3.l.data(), ref3.r.data() };
+				for (int k = int(0.5 * 44100 / 128); k > 0; k--)
+				{
+					ref3.e->processReplacing(ref3.e, nullptr, ro, 128);
+					o3.insert(o3.end(), ref3.l.begin(), ref3.l.end());
+				}
+				set_to(sw2, 4 + third);
+				std::vector<float> oc;
+				float *so[2] = { sw2.l.data(), sw2.r.data() };
+				for (int k = int(2.0 * 44100 / 128); k > 0; k--)
+				{
+					sw2.e->processReplacing(sw2.e, nullptr, so, 128);
+					oc.insert(oc.end(), sw2.l.begin(), sw2.l.end());
+				}
+				auto spec_at = [](const std::vector<float> &u, size_t s) {
+					std::vector<double> m(256);
+					for (int b = 1; b <= 256; b++)
+					{
+						double re = 0, im = 0;
+						for (int i = 0; i < 2048; i++)
+						{
+							const double x = (0.5 - 0.5 * std::cos(2 * 3.14159265358979 * i / 2047)) * u[s + size_t(i)];
+							re += x * std::cos(2 * 3.14159265358979 * b * i / 2048);
+							im -= x * std::sin(2 * 3.14159265358979 * b * i / 2048);
+						}
+						m[size_t(b - 1)] = std::sqrt(re * re + im * im);
+					}
+					return m;
+				};
+				const auto r3 = spec_at(o3, 4410);
+				double t_like = -1, quiet = 0;
+				std::string line;
+				for (size_t s = 0; s + 2048 <= oc.size(); s += 2205)
+				{
+					const double sim = similar(spec_at(oc, s), r3);
+					double e = 0;
+					for (size_t i = s; i < s + 2048; i++)
+						e += double(oc[i]) * oc[i];
+					const double t = double(s) / 44100.0;
+					if (sim > 0.9 && t_like < 0)
+						t_like = t;
+					if (sim <= 0.9)
+						t_like = -1;
+					if (t < 1.0 && std::sqrt(e / 2048) < 1e-3)
+						quiet += 0.05;
+					char c[32];
+					std::snprintf(c, sizeof c, " %.2f:%.2f", t, sim);
+					if (s % (2205 * 2) == 0 && t < 1.0)
+						line += c;
+				}
+				auto big_step = [](const std::vector<float> &u, size_t from, size_t to) {
+					double d = 0;
+					for (size_t i = from + 1; i < to && i < u.size(); i++)
+						d = std::max(d, double(std::fabs(u[i] - u[i - 1])));
+					return d;
+				};
+				// the sounds' own: the target's note from its start (its attack: program 2 is a pluck), held, and after
+				const double jump = big_step(oc, 0, 44100),
+				             own = std::max({ big_step(oa3, 0, oa3.size()), big_step(o3, 0, o3.size()), big_step(oc, 66150, oc.size()) });
+				size_t at = 0;
+				for (size_t i = 1; i < 44100 && i < oc.size(); i++)
+					if (std::fabs(oc[i] - oc[i - 1]) >= jump)
+						at = i;
+				std::printf("     (largest step at %.1f ms after Morph To changed)\n", at / 44.1);
+				std::printf("     held note at Morph 100%%, Morph To program %d -> %d: like program %d from %.2f s (near silent %.2f s); largest step "
+				            "between samples in the second after %.3f (the sounds' own %.3f);%s\n", other, third, third, t_like, quiet, jump, own, line.c_str());
+				check(t_like >= 0 && t_like < 0.5, "a held note at Morph 100% sounds as a new Morph To within half a second");
+				check(quiet < 0.1 && jump <= 1.5 * own, "a new Morph To on a held note: no silence and no click on the way");
+				// Morph To turned through 20 programs, one a block, to `third`: the programs passed over are never
+				// sent (the newest waits for the second layer's last program), so `third` sounds soon after
+				Instance sw3(entry);
+				loaded({ &sw3 });
+				sw3.disp(effSetProgram, 0, 0);
+				sw3.run(0.3);
+				set_to(sw3, 4 + other);
+				sw3.run(0.05);
+				sw3.e->setParameter(sw3.e, morph, 1.0f);
+				sw3.run(0.3);
+				sw3.midi(0x90, 60, 100);
+				sw3.run(1.0);
+				float *s3o[2] = { sw3.l.data(), sw3.r.data() };
+				for (int k = 0; k < 20; k++)
+				{
+					const int q = k == 19 ? third : 10 + k;
+					set_to(sw3, 4 + q);
+					sw3.e->processReplacing(sw3.e, nullptr, s3o, 128);
+				}
+				std::vector<float> os3;
+				for (int k = int(2.0 * 44100 / 128); k > 0; k--)
+				{
+					sw3.e->processReplacing(sw3.e, nullptr, s3o, 128);
+					os3.insert(os3.end(), sw3.l.begin(), sw3.l.end());
+				}
+				double t3 = -1;
+				for (size_t s = 0; s + 2048 <= os3.size(); s += 2205)
+				{
+					const double sim = similar(spec_at(os3, s), r3);
+					if (sim > 0.9 && t3 < 0)
+						t3 = double(s) / 44100.0;
+					if (sim <= 0.9)
+						t3 = -1;
+				}
+				std::printf("     Morph To turned through 20 programs in 20 blocks (58 ms) to program %d: like it from %.2f s after the last step\n", third, t3);
+				check(t3 >= 0 && t3 < 0.4, "turning Morph To through many programs: the last one sounds soon after (the ones passed over are never sent)");
+			}
 		}
 		// 3. Capture while Morph To is a program: Capture 1, and Morph To shows it; a project keeps captures and Morph
 		Instance c(entry);
@@ -1360,6 +1483,8 @@ int main(int argc, char **argv)
 		a.run(0.05);
 		for (int i = 0; i < 300 && files() != had + 1; i++)
 			std::this_thread::sleep_for(std::chrono::milliseconds(10));
+		for (int i = 0; i < 300 && a.display(save) == "Save"; i++)   // the log thread shows the number just after the file
+			std::this_thread::sleep_for(std::chrono::milliseconds(10));
 		const std::string shown = a.display(save);
 		Instance b(entry);
 		const int now = b.e->numPrograms;
@@ -1382,10 +1507,15 @@ int main(int argc, char **argv)
 		            both("EG1 Atk Time").c_str());
 		check(files() == had + 1 && shown.rfind("Saved ", 0) == 0 && now == programs + 1 && differ == 0,
 		      "Save writes a SysEx file that loads back as a user program with the same values");
-		if (shown.rfind("Saved ", 0) == 0)   // the test's own file, so the staged folder ships no test programs
-		{
+		{   // the test's own file (the newest Prophetic_NNN.syx), so the staged folder ships no test programs
 			std::error_code ec;
-			fs::remove(user / ("Prophetic_" + shown.substr(6) + ".syx"), ec);
+			fs::path newest;
+			if (fs::exists(user, ec))
+				for (const auto &f : fs::directory_iterator(user, ec))
+					if (f.path().filename().string().rfind("Prophetic_", 0) == 0 && f.path().filename() > newest.filename())
+						newest = f.path();
+			if (files() == had + 1 && !newest.empty())
+				fs::remove(newest, ec);
 		}
 	}
 	std::printf("%s (%d failures)\n", fails ? "FAIL" : "PASS", fails);
