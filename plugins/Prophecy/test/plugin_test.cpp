@@ -812,47 +812,81 @@ int main(int argc, char **argv)
 		check(kept == moved, "a Transpose change while a key is held does not change or hang its note");
 	}
 	{
-		// Mutate (PLAY > PERF): a press moves about a third of the program's sound amounts by up to 12% of their
-		// range; choice lists, note numbers and Out Level stay; loading the program again (another, then it) undoes it
+		// Mutate (PLAY > PERF), 0..32 steps: each step up moves about a third of the program's sound amounts by up to
+		// 12% of their range (choice lists, note numbers and Out Level stay); each step down takes the last step back,
+		// except where the parameter was edited since; 0 is the program as it was. A new program or a project: 0 again
 		Instance a(entry);
 		a.disp(effSetProgram, 0, 0);
 		a.run(0.3);
 		const int first = a.param("Volume") + 2, count = 525;   // the program parameters: after Volume and Engine Load
-		auto snap = [&] {
+		auto snap = [&](Instance &x) {
 			std::vector<float> v(count);
 			for (int i = 0; i < count; i++)
-				v[size_t(i)] = a.e->getParameter(a.e, first + i);
+				v[size_t(i)] = x.e->getParameter(x.e, first + i);
 			return v;
 		};
-		const auto before = snap();
 		const int mut = a.param("Mutate"), type = a.param("F1 Type"), oscset = a.param("OSC Set"), out = a.param("Out Level");
+		auto turn = [&](Instance &x, int steps) {
+			x.e->setParameter(x.e, mut, float(steps) / 32.0f);
+			x.run(0.02);
+		};
+		const auto s0 = snap(a);
 		const std::string type0 = a.display(type), osc0 = a.display(oscset), out0 = a.display(out);
-		a.e->setParameter(a.e, mut, 1.0f);
-		a.run(0.05);
-		const auto after = snap();
+		turn(a, 1);
+		const auto s1 = snap(a);
 		int moved = 0, wild = 0;
 		for (int i = 0; i < count; i++)
-			if (after[size_t(i)] != before[size_t(i)])
+			if (s1[size_t(i)] != s0[size_t(i)])
 			{
 				moved++;
-				if (std::fabs(after[size_t(i)] - before[size_t(i)]) > 0.125f)   // normalised: more than 12% of the range
+				if (std::fabs(s1[size_t(i)] - s0[size_t(i)]) > 0.125f)   // normalised: more than 12% of the range
 					wild++;
 			}
-		const bool up = a.e->getParameter(a.e, mut) < 0.5f;
-		a.e->setParameter(a.e, mut, 1.0f);
-		a.run(0.05);
-		const auto again = snap();
-		a.disp(effSetProgram, 0, 1);   // the program again: another, then this one
+		turn(a, 3);
+		const auto s3 = snap(a);
+		const bool kept_choices = a.display(type) == type0 && a.display(oscset) == osc0 && a.display(out) == out0;
+		turn(a, 1);
+		const auto back1 = snap(a);
+		turn(a, 0);
+		const auto back0 = snap(a);
+		std::printf("     Mutate 0 -> 1: %d of %d program parameters moved (%d by more than 12%%); -> 3 -> 1: as at 1: %s; -> 0: as at 0: %s; F1 Type, OSC Set, Out Level kept: %s\n",
+		            moved, count, wild, back1 == s1 ? "yes" : "no", back0 == s0 ? "yes" : "no", kept_choices ? "yes" : "no");
+		check(moved >= 10 && wild == 0 && s3 != s1, "each Mutate step up moves program amounts by up to 12% of their range");
+		check(back1 == s1 && back0 == s0, "turning Mutate down takes its steps back; at 0 the program is exactly as it was");
+		check(kept_choices, "Mutate leaves choices (filter type, OSC Set) and Out Level alone");
+		// an edit made since a step stays when the step is taken back
+		turn(a, 1);
+		const auto m1 = snap(a);
+		int edited = -1;
+		for (int i = 0; i < count && edited < 0; i++)
+			if (m1[size_t(i)] != s0[size_t(i)])
+				edited = i;
+		const float mine = m1[size_t(edited)] > 0.5f ? 0.05f : 0.95f;
+		a.e->setParameter(a.e, first + edited, mine);
+		a.run(0.02);
+		const float mine_shown = a.e->getParameter(a.e, first + edited);
+		turn(a, 0);
+		const auto e0 = snap(a);
+		int others = 0;
+		for (int i = 0; i < count; i++)
+			if (i != edited && e0[size_t(i)] != s0[size_t(i)])
+				others++;
+		std::printf("     Mutate 1, then parameter %d edited by hand, Mutate 0: it keeps the edit: %s; others back: %s\n", first + edited,
+		            e0[size_t(edited)] == mine_shown ? "yes" : "no", others == 0 ? "yes" : "no");
+		check(e0[size_t(edited)] == mine_shown && others == 0, "taking a step back leaves a parameter edited since it alone");
+		// a new program, and a project: Mutate reads 0 again and the sound it made stays (as edits)
+		turn(a, 2);
+		const auto s2 = snap(a);
+		const auto saved = a.chunk();
+		Instance b(entry);
+		b.disp(effSetChunk, 0, VstIntPtr(saved.size()), (void *)saved.data());
+		b.run(0.3);
+		const std::string bmut = b.display(mut);
+		const bool same = snap(b) == s2;
+		a.disp(effSetProgram, 0, 1);
 		a.run(0.3);
-		a.disp(effSetProgram, 0, 0);
-		a.run(0.3);
-		const auto undone = snap();
-		std::printf("     Mutate: %d of %d program parameters moved (%d by more than 12%%), button up again: %s; F1 Type %s -> %s, OSC Set %s -> %s, Out Level %s -> %s; a second press moved more: %s; the program again restores it: %s\n",
-		            moved, count, wild, up ? "yes" : "no", type0.c_str(), a.display(type).c_str(), osc0.c_str(), a.display(oscset).c_str(),
-		            out0.c_str(), a.display(out).c_str(), again != after ? "yes" : "no", undone == before ? "yes" : "no");
-		check(moved >= 10 && wild == 0 && up, "Mutate moves program amounts by up to 12% of their range, and the button comes back up");
-		check(a.display(type) == type0 && a.display(oscset) == osc0 && a.display(out) == out0, "Mutate leaves choices (filter type, OSC Set) and Out Level alone");
-		check(again != after && undone == before, "another press mutates again; choosing the program again undoes it");
+		std::printf("     Mutate 2, saved: restored Mutate %s, sound as saved: %s; program changed: Mutate %s\n", bmut.c_str(), same ? "yes" : "no", a.display(mut).c_str());
+		check(bmut == "0" && same && a.display(mut) == "0", "a project keeps what Mutate did and reads 0; a new program reads 0");
 	}
 	{
 		// CC Mode (CC 119 0/1/2 or the parameter): relative encoders step from the parameter's own value

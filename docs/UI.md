@@ -42,14 +42,18 @@ Transpose to PLAY > MIDI with Transpose Position (the MPC's own track Transpose 
 
 ### Mutate (plugin parameter 808)
 
-A button: each press nudges about a third of the program's numeric amounts on the MIXER, SHAPE, FILTER, AMP, EG,
-LFO, MODEL (the active models) and FX pages by a random step of up to 12% of the parameter's range (at least one
-step). Choice lists (types, sources, waves, switches), parameters with fewer than 10 values, note numbers (key
-ranges) and Out Level stay, so the program keeps its structure, its key ranges and its loudness. The moves are edits
-like any other: projects keep them, and loading the program again (another, then this one) undoes them. The button
-comes back up by itself, so a Q-Link, automation or a page CC (value 64 and up) presses it too. `plugin_test`: one
-press moved 60 of the 525 program parameters, none by more than 12% of its range; filter type, OSC Set and Out Level
-stayed; a second press moved more; loading the program again restored every value.
+A knob, 0 to 32 steps. Each step up nudges about a third of the program's numeric amounts on the MIXER, SHAPE,
+FILTER, AMP, EG, LFO, MODEL (the active models) and FX pages by a random step of up to 12% of the parameter's range
+(at least one step); choice lists (types, sources, waves, switches), parameters with fewer than 10 values, note
+numbers (key ranges) and Out Level stay, so the program keeps its structure, its key ranges and its loudness. Each
+step down takes the last step back: its parameters return to the values they had before it, except one you have
+edited since (your edit stays). At 0 the program is exactly as it was. The plugin keeps each step's changes (up to 256
+per step, no allocation). A new program (preset, MIDI program change) or a project load sets Mutate to 0 and forgets
+the steps; what they did stays, as edits (raising Voices does not). A Q-Link, automation, a page CC or an endless
+encoder turns it like any knob. `plugin_test`: 0 to 1 moved 64 of the 525 program parameters, none by more than 12%
+of its range; 3 back to 1 gave exactly the values at 1, and 1 back to 0 exactly the program; a parameter edited by
+hand after step 1 kept the edit when Mutate went back to 0 while the others returned; filter type, OSC Set and Out
+Level stayed; a project saved at 2 reopened with the same sound and Mutate 0; a new program read 0.
 
 ### Transpose
 

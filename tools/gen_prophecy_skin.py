@@ -436,6 +436,8 @@ def range_text(name, base, choices):
         return "%s to %s" % (T.fmtv("S" if lo < 0 else "N", lo), T.fmtv("S" if lo < 0 else "N", hi))
     if name in ("Wheel 1", "Wheel 3"):
         return "-64 to +63"
+    if name == "Mutate":
+        return "0 to 32 steps"
     return "0 to 127"
 
 

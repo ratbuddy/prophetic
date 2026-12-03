@@ -377,8 +377,10 @@ public:
 	static constexpr int kFollowPage = kMidiPort + 1;
 	static constexpr int kFollowCtl1 = kFollowPage + 1;
 	static constexpr int kFollowName1 = kFollowCtl1 + 16;
-	// Mutate (PLAY > PERF): a press nudges about a third of the program's sound amounts at random (mutate())
+	// Mutate (PLAY > PERF), 0..32 steps: each step up nudges about a third of the program's sound amounts at
+	// random (mutate_step), each step down takes the last one back (unmutate_step); 0 is the program as it was
 	static constexpr int kMutate = kFollowName1 + 16;
+	static constexpr int kMutateSteps = 32, kMutateMax = 256;   // steps, changes one step keeps
 	static constexpr int kNumParams = kMutate + 1;
 	enum PortMode { kPortOff, kPortIn, kPortInOut };
 	// MIDI control of the skin's pages: CC 102-117 turn the 16 controls of the page CC 118 picks (page_cc)
@@ -564,7 +566,7 @@ public:
 					addParam(mpc::intParam(id.c_str(), name.c_str(), 0, kPageCount * 8 - 1, 0));
 				}
 			}
-			addParam(mpc::boolParam("mutate", "Mutate", false));
+			addParam(mpc::intParam("mutate", "Mutate", 0, kMutateSteps, 0));
 			{
 				// Mutate's pages: the sound's amounts (not pitch, voice, performance or arpeggiator settings)
 				static const char *const pages[] = { "MIXER", "SHAPE", "FILTER1", "FILTER2", "AMP", "AMP EG", "EG1", "EG2", "EG3", "EG4",
@@ -864,6 +866,7 @@ public:
 			load_hold_ = int(0.5 * (ctx.sampleRate > 0 ? ctx.sampleRate : 44100.0));   // Engine Load keeps its value for 0.5 s
 			host_program_ = currentProgram();
 			load_program(restore, true);            // project: program, then its edited values
+			forget_mutations();                     // (Mutate's steps are not saved; what they did is, as edits)
 			if (staged_valid_.exchange(false))      // and its Define edits and arpeggio patterns
 			{
 				for (int k = 0; k < 80; k++)
@@ -880,13 +883,16 @@ public:
 		{
 			host_program_ = currentProgram();       // preset chosen on the host
 			load_program(host_program_, false);     // the program's own values
+			forget_mutations();
 		}
 		if (revert_volume_.exchange(false))
 			set(kVolume, user_volume_.load());      // the master volume is not part of a program
-		if (getBool(kMutate))                       // a press (screen, Q-Link, CC): mutate, and the button is up again
+		for (const int want = getInt(kMutate); mutate_level_ != want;)   // Mutate turned (screen, Q-Link, CC, automation)
 		{
-			set(kMutate, 0.0f);
-			mutate();
+			if (mutate_level_ < want)
+				mutate_step();
+			else
+				unmutate_step();
 		}
 		model_helpers_in();
 		follow_helpers_in();
@@ -1184,12 +1190,14 @@ private:
 		return p.kind == K::Int ? std::round(x) : x;
 	}
 
-	// Mutate: about a third of the numeric program parameters on Mutate's pages (mutate_page_; on the MODEL pages
-	// the active models') each move by a random step of up to 12% of their range (at least 1). Choice lists
-	// (structure: types, sources, waves, switches), parameters with fewer than 10 values, note numbers (key
-	// ranges) and Out Level stay. Like any edit, loading the program again (another, then this one) undoes it.
-	void mutate()
+	// Mutate, one step up: about a third of the numeric program parameters on Mutate's pages (mutate_page_; on the
+	// MODEL pages the active models') each move by a random step of up to 12% of their range (at least 1). Choice
+	// lists (structure: types, sources, waves, switches), parameters with fewer than 10 values, note numbers (key
+	// ranges) and Out Level stay. Each change is kept (index, before, after) so the step can be taken back.
+	void mutate_step()
 	{
+		int used = mutate_start_[size_t(mutate_level_)];
+		const int end = used + kMutateMax;
 		auto next = [this] {   // xorshift32
 			rng_ ^= rng_ << 13;
 			rng_ ^= rng_ >> 17;
@@ -1215,9 +1223,36 @@ private:
 				int step = int(next() % std::uint32_t(2 * most)) - most;   // -most .. most-1, then 0 -> most
 				if (step == 0)
 					step = most;
-				set(t, std::clamp(std::round(get(t)) + float(step), pr.min, pr.max));
+				const float before = get(t), after = std::clamp(std::round(before) + float(step), pr.min, pr.max);
+				if (after == before || used >= end)
+					continue;
+				mutate_changes_[size_t(used++)] = { std::uint16_t(t), before, after };
+				set(t, after);
 			}
 		}
+		mutate_start_[size_t(++mutate_level_)] = used;
+	}
+
+	// Mutate, one step down: the last step's changes go back, newest first, each only where the parameter still
+	// has the value the step gave it (an edit made since stays)
+	void unmutate_step()
+	{
+		if (mutate_level_ == 0)
+			return;
+		for (int i = mutate_start_[size_t(mutate_level_)] - 1; i >= mutate_start_[size_t(mutate_level_ - 1)]; i--)
+		{
+			const MutateChange &c = mutate_changes_[size_t(i)];
+			if (get(c.index) == c.after)
+				set(c.index, c.before);
+		}
+		mutate_level_--;
+	}
+
+	// a new program or a project: Mutate's steps are forgotten (what they did stays, as edits) and it reads 0
+	void forget_mutations()
+	{
+		mutate_level_ = 0;
+		set(kMutate, 0.0f);
 	}
 
 	// Transpose with Transp Pos Post-KBD: the notes Prophetic receives are its keyboard, so they move before
@@ -2084,7 +2119,10 @@ private:
 		{
 			const int p = bank_ * 64 + (ev.data[1] & 63);
 			if (p < synth_.program_count())
+			{
 				load_program(p, false);
+				forget_mutations();
+			}
 		}
 	}
 
@@ -2142,6 +2180,16 @@ private:
 	std::array<std::int8_t, 128> key_note_ = [] { std::array<std::int8_t, 128> a{}; a.fill(kKeyUp); return a; }();   // per key: the note it plays
 	bool mutate_page_[kPageCount] = {};   // the pages Mutate moves
 	std::uint32_t rng_ = 1;
+	// Mutate's steps: each step's changes (parameter, value before, value after), step k's from
+	// mutate_start_[k] to mutate_start_[k + 1]; mutate_level_ steps are applied
+	struct MutateChange
+	{
+		std::uint16_t index;
+		float before, after;
+	};
+	std::array<MutateChange, size_t(kMutateSteps) * kMutateMax> mutate_changes_{};
+	std::array<int, kMutateSteps + 1> mutate_start_{};
+	int mutate_level_ = 0;
 	std::array<std::atomic<std::uint32_t>, 3> midi_log_{};   // status | d1 << 8 | d2 << 16 | size << 24
 	int midi_count_ = 0;
 	static constexpr std::uint32_t kLogRing = 8192;
