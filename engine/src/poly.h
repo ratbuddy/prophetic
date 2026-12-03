@@ -42,6 +42,9 @@ public:
 	// by tests (load_all).
 	void load_voices_async();
 	void load_all();   // the same, on this thread (tests, tools)
+	// Every voice's V55 -> H8 link (Synth::set_link_bytes), the voices still loading included. Call before
+	// load_voices_async and before the audio thread runs.
+	void set_link_bytes(int n);
 	int loaded_voices() const { return loaded_.load(std::memory_order_acquire); }
 
 	// Active voices (1..the loaded ones). Lowering it releases the notes of the voices dropped and
@@ -134,6 +137,7 @@ private:
 	std::array<std::unique_ptr<Synth>, kMaxVoices> v_;
 	std::string dir_, user_dir_;
 	std::atomic<int> loaded_{ 0 };
+	std::atomic<int> link_bytes_{ 0 };
 	std::atomic<bool> quit_{ false };
 	std::thread loader_;
 	int voices_ = 1;

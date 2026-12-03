@@ -35,6 +35,7 @@ std::uint32_t crc32(const std::vector<std::uint8_t> &d)
 }
 
 constexpr int kFramesPerUartByte = 16;   // 31.25 kbaud, 10 bits/byte = 3125 B/s ~ one byte per 15.4 frames
+constexpr std::size_t kFastLinkOps = 32;   // the fast link waits while a DSP has this many host-port operations queued
 
 // V55 -> H8 message lengths by type (high nibble); type 5 = 16-bit length + data.
 int message_length(const std::uint8_t *p, std::size_t avail)
@@ -897,6 +898,7 @@ void Synth::program(int index)
 		cur_dump_ = p.dump;
 	}
 	post_locked(b, nb);
+	paced_until_ = pushed_;   // the burst goes at the UART's pace, even with the fast link
 	edit_epoch_++;   // edits queued before the program are not the program's: no later edit changes them
 	edit_ = p.record;
 	for (const auto &e : p.edits)
@@ -1001,6 +1003,7 @@ void Synth::set_osc_locked(int osc_set)
 		n += put_ctl(c + n, id, ctlv_[id]);
 	n += put_ctl(c + n, 0x51, ctlv_[0x51]);
 	push_locked(c, n);
+	paced_until_ = pushed_;
 	for (std::size_t k = 0; k < n; k += 4)
 		ctlv_[c[k + 1] & 0x7f] = std::uint16_t((c[k + 2] << 8) | c[k + 3]);
 }
@@ -1106,7 +1109,28 @@ void Synth::render(float *left, float *right, int n)
 
 void Synth::control_frame()
 {
-	if (byte_gap_ > 0)
+	// The fast link: past a program's record (paced as the V55 sends it; the firmware needs that pacing), up to
+	// link_bytes_ bytes a frame while every DSP's host-port queue is short (the H8 waits for room the same way).
+	if (link_bytes_ > 0 && byte_gap_ == 0 && popped_ >= paced_until_ && ctl_->pending_ops() < kFastLinkOps)
+	{
+		for (int k = 0; k < link_bytes_ && ctl_->pending_ops() < kFastLinkOps; k++)
+		{
+			int b = -1;
+			{
+				std::lock_guard<std::mutex> lk(mu_);
+				if (tail_ != head_ && popped_ >= paced_until_)
+				{
+					b = ring_[tail_];
+					tail_ = (tail_ + 1) & (ring_.size() - 1);
+					popped_++;
+				}
+			}
+			if (b < 0)
+				break;
+			ctl_->uart_byte(std::uint8_t(b));
+		}
+	}
+	else if (byte_gap_ > 0)
 		byte_gap_--;
 	else
 	{

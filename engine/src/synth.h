@@ -164,6 +164,12 @@ public:
 	// if they had been sent with that message).
 	static constexpr int kSleepFrames = kSampleRate;   // 1 s
 	void set_idle_sleep(bool on);
+	// The V55 -> H8 link: 0 (default) paces bytes at the Prophecy's 31.25 kbaud, one every 16 frames (bit-exact
+	// with the oracle captures); n > 0 (at most 256) hands the H8 up to n queued bytes every frame while every DSP's
+	// host-port queue is short, except a program's burst and an OSC Set's record, which keep the UART's pace.
+	void set_link_bytes(int n) { link_bytes_ = n < 0 ? 0 : (n > 256 ? 256 : n); }
+	std::uint64_t dropped_writes() const { return ctl_->dropped_writes; }   // diagnostics
+	std::uint64_t queued_bytes() const { return pushed_ - popped_; }         // diagnostics: V55 bytes not yet sent
 	bool sleeping() const { return sleeping_.load(std::memory_order_relaxed); }
 	// The caller's output is muted (the plugin's Stop fade): idle sleep counts the engine's output as
 	// silence, so a sound the Prophecy itself keeps ringing (All Sound Off does not end every
@@ -249,6 +255,7 @@ private:
 	std::array<std::uint8_t, 1 << 16> ring_{};
 	std::size_t head_ = 0, tail_ = 0;
 	std::uint64_t pushed_ = 0, popped_ = 0;   // bytes into / out of the ring, ever
+	std::uint64_t paced_until_ = 0;            // the fast link paces bytes up to here (a program's burst)
 	// Per parameter, the ring position (in pushed_ bytes) of its last edit message and the program record it
 	// followed (edit_epoch_ counts records sent): edit_locked updates an edit not yet sent instead of queueing another.
 	std::array<std::uint64_t, prm::kCount> edit_at_{};
@@ -273,6 +280,7 @@ private:
 
 	std::uint64_t frame_ = 0;
 	int byte_gap_ = 0;
+	int link_bytes_ = 0;
 	double load_ = 0;
 	bool idle_sleep_ = false, muted_ = false;
 	std::atomic<bool> sleeping_{ false };

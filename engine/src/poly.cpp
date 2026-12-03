@@ -42,8 +42,16 @@ void PolySynth::load_rest()
 			return;
 		if (!user_dir_.empty())
 			v_[k]->load_user_sysex(user_dir_, nullptr);
+		v_[k]->set_link_bytes(link_bytes_.load(std::memory_order_acquire));
 		loaded_.store(k + 1, std::memory_order_release);   // voice k is ready for the audio thread
 	}
+}
+
+void PolySynth::set_link_bytes(int n)
+{
+	link_bytes_.store(n, std::memory_order_release);
+	for (int k = 0; k < loaded_.load(std::memory_order_acquire); k++)
+		v_[k]->set_link_bytes(n);
 }
 
 void PolySynth::load_voices_async()

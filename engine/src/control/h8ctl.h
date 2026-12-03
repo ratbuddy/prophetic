@@ -47,6 +47,14 @@ public:
 
 	std::function<void(std::uint16_t slot, std::uint32_t input)> on_dispatch;   // param_dispatch entries
 	std::uint64_t unsupported_count = 0, dsp_writes = 0, program_sends = 0, dropped_writes = 0;
+	// host-port operations still waiting for a DSP, the most of the three (the fast link waits while it is high)
+	std::size_t pending_ops() const
+	{
+		std::size_t n = 0;
+		for (const auto &q : pending_)
+			n = q.size() > n ? q.size() : n;
+		return n;
+	}
 	kp::h8::Cpu &cpu() { return c_; }
 	kp::h8::Mem &mem() { return m_; }
 

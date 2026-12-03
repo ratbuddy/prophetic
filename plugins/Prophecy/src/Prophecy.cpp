@@ -638,6 +638,10 @@ public:
 		{
 			std::string report;
 			synth_.load_user_sysex((std::filesystem::path(mpc::contentFolder()) / "User").string(), &report);
+			// Edits, controllers and notes reach each engine as fast as its DSPs take them, not at the
+			// Prophecy's 31.25 kbaud (a Morph sweep edits a couple of hundred parameters every block); a
+			// program's burst keeps the UART's pace, which the firmware needs (Synth::set_link_bytes)
+			synth_.set_link_bytes(64);
 			synth_.load_voices_async();   // the other voices load in the background (Voices takes them as they arrive)
 			if (!report.empty())
 				std::fprintf(stderr, "KP Sim Prophetic: User SysEx\n%s", report.c_str());

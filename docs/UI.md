@@ -86,12 +86,25 @@ is one of the ROM's 12 DSP1 programs driving both slots, with the H8 computing i
 and two different models share no parameters to interpolate; mixing the two oscillators' outputs ahead of one mixer and
 filter is what the second engine's oscillator DSP does, with the Prophecy's own code.
 
-Edits travel to each engine the way the Prophecy's panel sends them to its H8, over its 31.25 kbaud link: about
-3,000 bytes a second, 4 bytes an edit. A Morph sweep changes a couple of hundred parameters every block, so the engine
-keeps at most one edit per parameter waiting: an edit not yet sent takes the newest value (`Synth::edit_locked`; edits
-before a program change are left alone). Before this, edits waited in line: a quick sweep queued tens of seconds of
-them, notes and the second engine's new program waited behind them, and once the 64 KB queue was full messages were
-dropped (a held note then never came back to its sound, and a new target stayed silent for seconds).
+Edits reach each engine as the Prophecy's panel sends them to its H8, as V55 messages, but not at the Prophecy's
+31.25 kbaud (about 3,000 bytes a second, 4 bytes an edit): a Morph sweep changes a couple of hundred parameters every
+block. The plugin runs the engines' fast link (`Synth::set_link_bytes(64)`): up to 64 bytes a frame, as long as every
+DSP's host-port queue is short (the H8 waits on the same thing for its coefficient writes), so each block's edits reach
+the H8 within that block. A program's burst and an OSC Set's record keep the UART's pace: sent at once they broke the
+program (measured: 7 of 10 programs sounded different, one silent), as the firmware needs the V55's pacing there. The
+engine's default is the UART's pace, which the oracle comparisons need. And an edit still waiting takes the newest
+value (`Synth::edit_locked`; edits before a program change are left alone), so at most one per parameter waits.
+Before both, edits waited in line at 3,000 bytes a second: a quick sweep queued tens of seconds of them, notes and the
+second engine's new program waited behind them, and once the 64 KB queue was full messages were dropped (a held note
+then never came back to its sound, and a new target stayed silent for seconds).
+
+| Link (`link_probe`, a held note, every number of the sweep 0 -> 100% -> 0 over 2 s) | Paced, edits coalesced | Fast |
+|---|---|---|
+| The sweep's last edit reaches the H8, after the knob is back | 0.10-0.19 s | within the block |
+| Each parameter while the knob moves | a new value a few times a second | every block |
+| DSP coefficient writes dropped | 0 | 0 (without the host-port check: up to 12,334) |
+| Render time while sweeping (PC) | 6.7-8.5% | 7.3-9.2% |
+| A program change then a note, against the UART's pace | | the same (spectrum 0.986-1.000 over 10 programs, within 1.4 dB) |
 
 Two Prophecy behaviours remain, as on the instrument when its knobs are turned during a note:
 
@@ -121,7 +134,9 @@ all 525 values as saved. `poly_test` (voice 0 program 0, its second layer progra
 output sample for sample; at 0 / 1 voice 1's oscillators sound through voice 0's mixer (with voice 0's mixer levels and
 their modulation at 0, the output is voice 0's alone with its mixer at 0, sample for sample); both voices program 0,
 voice 1 with another F1 Type, outputs 0.5 / 0.5: the mean of program 0 alone with each F1 Type, sample for sample; one
-voice with the layer costs 12-14% of one core on the PC (four runs) against 6.1% without. Not yet heard on the MPC.
+voice with the layer costs 12-14% of one core on the PC (four runs) against 6.1% without. Fast link: a program change
+then a note against the UART's pace, 4 programs: spectrum 1.000, 0.00 dB; a sweep of 13,878 edits over 201 blocks:
+nothing left waiting after any block, no coefficient write dropped. Not yet heard on the MPC.
 
 ### Transpose
 

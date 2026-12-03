@@ -401,7 +401,100 @@ int main(int argc, char **argv)
 			      "programs " + std::to_string(pa) + " -> " + std::to_string(pb) + ": Morph 100%'s sub and noise (voice 0's) are the target's");
 		}
 	}
-	// 6. cost: N voices each holding a note, render time per second of audio
+	// 6. the fast link (Synth::set_link_bytes, as the plugin runs it): a program change then a note sounds as with
+	// the UART's pace (spectrum averaged over 2 s, level); a sweep editing every number of program 0 toward
+	// program 1's and back on a held note: each block's edits all reach the H8 within the block, and no
+	// coefficient write is dropped
+	{
+		auto spec = [](const float *u) {
+			std::vector<double> m(256);
+			for (int b = 1; b <= 256; b++)
+			{
+				double re = 0, im = 0;
+				for (int i = 0; i < 2048; i++)
+				{
+					const double x = (0.5 - 0.5 * std::cos(2 * M_PI * i / 2047)) * u[i];
+					re += x * std::cos(2 * M_PI * b * i / 2048);
+					im -= x * std::sin(2 * M_PI * b * i / 2048);
+				}
+				m[size_t(b - 1)] = std::sqrt(re * re + im * im);
+			}
+			return m;
+		};
+		double worst_sim = 1, worst_db = 0;
+		for (int prog : { 0, 2, 10, 100 })
+		{
+			kp::Synth a, b;
+			a.load(argv[1], err);
+			b.load(argv[1], err);
+			b.set_link_bytes(64);
+			float l[kBlock], r[kBlock];
+			std::vector<float> oa, ob;
+			a.program(prog);
+			b.program(prog);
+			for (int k = 0; k < 60; k++) { a.render(l, r, kBlock); b.render(l, r, kBlock); }
+			a.note_on(60, 100);
+			b.note_on(60, 100);
+			for (int k = 0; k < 200; k++)
+			{
+				a.render(l, r, kBlock);
+				oa.insert(oa.end(), l, l + kBlock);
+				b.render(l, r, kBlock);
+				ob.insert(ob.end(), l, l + kBlock);
+			}
+			std::vector<double> x(256, 0.0), y(256, 0.0);
+			double ea = 0, eb = 0;
+			for (size_t w = 0; w + 2048 <= oa.size(); w += 4800)
+			{
+				const auto p = spec(&oa[w]), q = spec(&ob[w]);
+				for (size_t i = 0; i < 256; i++) { x[i] += p[i]; y[i] += q[i]; }
+			}
+			for (size_t i = 0; i < oa.size(); i++) { ea += double(oa[i]) * oa[i]; eb += double(ob[i]) * ob[i]; }
+			double xy = 0, xx = 0, yy = 0;
+			for (size_t i = 0; i < 256; i++) { xy += x[i] * y[i]; xx += x[i] * x[i]; yy += y[i] * y[i]; }
+			worst_sim = std::min(worst_sim, xy / std::sqrt(xx * yy + 1e-30));
+			const double db = 10 * std::log10((eb + 1e-20) / (ea + 1e-20));
+			worst_db = std::fabs(db) > std::fabs(worst_db) ? db : worst_db;
+		}
+		kp::Synth f;
+		f.load(argv[1], err);
+		f.set_link_bytes(64);
+		float l[kBlock], r[kBlock];
+		f.program(0);
+		for (int k = 0; k < 60; k++) f.render(l, r, kBlock);
+		const auto va = f.program_params(0), vb = f.program_params(1);
+		const int os = kp::prm::index_of(kp::prm::kOscSetId);
+		f.note_on(60, 100);
+		for (int k = 0; k < 50; k++) f.render(l, r, kBlock);
+		const auto drop0 = f.dropped_writes();
+		std::uint64_t left = 0;
+		int edits = 0;
+		for (int k = 0; k <= 200; k++)
+		{
+			const double m = (k <= 100 ? k : 200 - k) / 100.0;
+			for (int i = 0; i < kp::prm::kCount; i++)
+			{
+				const kp::prm::Def &d = kp::prm::kDefs[i];
+				if (i == os || d.model != kp::prm::kNone || d.fmt == kp::prm::Fmt::Choice)
+					continue;
+				const int v = int(std::lround(va[size_t(i)] + (vb[size_t(i)] - va[size_t(i)]) * m));
+				if (v != f.param(i))
+				{
+					f.set_param(i, v);
+					edits++;
+				}
+			}
+			f.render(l, r, kBlock);
+			left = std::max(left, f.queued_bytes());
+		}
+		const auto drops = f.dropped_writes() - drop0;
+		std::printf("     fast link: program change + note against the UART's pace, worst of 4 programs: spectrum %.3f, level %+.2f dB; "
+		            "a sweep of %d edits over 201 blocks: most bytes left after a block %llu, coefficient writes dropped %llu\n",
+		            worst_sim, worst_db, edits, (unsigned long long)left, (unsigned long long)drops);
+		check(worst_sim > 0.98 && std::fabs(worst_db) < 1.5, "fast link: a program change sounds as with the UART's pace");
+		check(left == 0 && drops == 0 && edits > 1000, "fast link: every edit of a sweep reaches the engine within its block, no coefficient write dropped");
+	}
+	// 7. cost: N voices each holding a note, render time per second of audio
 	{
 		float l[kBlock], r[kBlock];
 		for (int n : { 1, 2, 4, 8 })
