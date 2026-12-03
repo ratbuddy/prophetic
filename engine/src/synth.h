@@ -144,6 +144,12 @@ public:
 
 	// Audio thread: render n frames of 48 kHz stereo (float, roughly -1..1).
 	void render(float *left, float *right, int n);
+	// Morph's oscillator blend (PolySynth's second layer): a and b run frame by frame together, a's board
+	// taking b's oscillators (ProphecyBoard::frame_blend) at lane gains moving linearly from ga0 / gb0 to
+	// ga1 / gb1 over the n frames. The output is a's (b's own filters and effects are unheard). They wake
+	// and sleep together, on a's output and both engines' keys and messages. Audio thread.
+	static void render_blend(Synth &a, Synth &b, const float ga0[4], const float gb0[4], const float ga1[4],
+	                         const float gb1[4], float *left, float *right, int n);
 
 	// Idle sleep (off by default; the tests compare continuous runs): after kSleepFrames of output
 	// below -120 dBFS with no key held and nothing waiting for the H8, the whole engine (H8 and the
@@ -216,6 +222,13 @@ private:
 	void post_locked(const std::uint8_t *p, std::size_t n);
 	void post_value_locked(int slot, const std::uint8_t *p, std::size_t n);
 	void wake_locked();
+	// render's pieces, for render_blend: awake (or woken by a waiting message)? / wake now / the frame's
+	// V55 byte, H8 tick and DSP host port / no key, message or byte pending / count silent frames, sleep
+	bool wake_check();
+	void wake();
+	void control_frame();
+	bool quiet();
+	void count_silence(bool silent, int n);
 	bool edit_locked(int index, int raw);   // edit buffer + `40` message; false if nothing to do
 	void controller_locked(int id, int value16);
 	void use_program_perf_locked(const Program &p);

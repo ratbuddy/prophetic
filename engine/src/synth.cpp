@@ -1060,28 +1060,7 @@ void Synth::render(float *left, float *right, int n)
 	float peak = 0;
 	for (int i = 0; i < n; i++)
 	{
-		if (byte_gap_ > 0)
-			byte_gap_--;
-		else
-		{
-			int b = -1;
-			{
-				std::lock_guard<std::mutex> lk(mu_);
-				if (tail_ != head_)
-				{
-					b = ring_[tail_];
-					tail_ = (tail_ + 1) & (ring_.size() - 1);
-				}
-			}
-			if (b >= 0)
-			{
-				ctl_->uart_byte(std::uint8_t(b));
-				byte_gap_ = kFramesPerUartByte;
-			}
-		}
-		if (frame_ % ctl::H8Control::kFramesPerTick == 0)
-			ctl_->tick();
-		ctl_->pump_dsp();
+		control_frame();
 		std::int32_t l, r;
 		board_->frame(l, r);
 		left[i] = float(l) / 8388608.0f;
@@ -1102,6 +1081,115 @@ void Synth::render(float *left, float *right, int n)
 	}
 	const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
 	load_ = 100.0 * secs / (double(n) / kSampleRate);
+}
+
+void Synth::control_frame()
+{
+	if (byte_gap_ > 0)
+		byte_gap_--;
+	else
+	{
+		int b = -1;
+		{
+			std::lock_guard<std::mutex> lk(mu_);
+			if (tail_ != head_)
+			{
+				b = ring_[tail_];
+				tail_ = (tail_ + 1) & (ring_.size() - 1);
+			}
+		}
+		if (b >= 0)
+		{
+			ctl_->uart_byte(std::uint8_t(b));
+			byte_gap_ = kFramesPerUartByte;
+		}
+	}
+	if (frame_ % ctl::H8Control::kFramesPerTick == 0)
+		ctl_->tick();
+	ctl_->pump_dsp();
+}
+
+bool Synth::wake_check()
+{
+	if (!(idle_sleep_ && sleeping_.load(std::memory_order_relaxed)))
+		return true;
+	std::lock_guard<std::mutex> lk(mu_);
+	if (tail_ == head_)
+		return false;
+	wake_locked();
+	return true;
+}
+
+void Synth::wake()
+{
+	std::lock_guard<std::mutex> lk(mu_);
+	wake_locked();
+}
+
+bool Synth::quiet()
+{
+	std::lock_guard<std::mutex> lk(mu_);
+	return keys_down_ == 0 && tail_ == head_ && byte_gap_ == 0;
+}
+
+void Synth::count_silence(bool silent, int n)
+{
+	if (!idle_sleep_)
+		return;
+	std::lock_guard<std::mutex> lk(mu_);
+	silent_frames_ = silent ? silent_frames_ + n : 0;
+	if (silent_frames_ >= kSleepFrames)
+		sleeping_.store(true, std::memory_order_relaxed);
+}
+
+void Synth::render_blend(Synth &a, Synth &b, const float ga0[4], const float gb0[4], const float ga1[4],
+                         const float gb1[4], float *left, float *right, int n)
+{
+	const auto t0 = std::chrono::steady_clock::now();
+	const bool wa = a.wake_check(), wb = b.wake_check();
+	if (!wa && !wb)
+	{
+		for (int i = 0; i < n; i++) left[i] = right[i] = 0.0f;
+		a.load_ = b.load_ = 0;
+		return;
+	}
+	if (!wa)
+		a.wake();
+	if (!wb)
+		b.wake();
+	float ga[4], gb[4], da[4], db[4];
+	for (int k = 0; k < 4; k++)
+	{
+		ga[k] = ga0[k];
+		gb[k] = gb0[k];
+		da[k] = n > 0 ? (ga1[k] - ga0[k]) / float(n) : 0.0f;
+		db[k] = n > 0 ? (gb1[k] - gb0[k]) / float(n) : 0.0f;
+	}
+	float peak = 0;
+	for (int i = 0; i < n; i++)
+	{
+		a.control_frame();
+		b.control_frame();
+		std::int32_t l, r;
+		a.board_->frame_blend(*b.board_, ga, gb, l, r);
+		left[i] = float(l) / 8388608.0f;
+		right[i] = float(r) / 8388608.0f;
+		const float x = std::fabs(left[i]) > std::fabs(right[i]) ? std::fabs(left[i]) : std::fabs(right[i]);
+		peak = x > peak ? x : peak;
+		a.frame_++;
+		b.frame_++;
+		for (int k = 0; k < 4; k++)
+		{
+			ga[k] += da[k];
+			gb[k] += db[k];
+		}
+	}
+	const bool silent = (peak < 1e-6f || a.muted_) && a.quiet() && b.quiet();
+	a.count_silence(silent, n);
+	b.count_silence(silent, n);
+	const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+	a.load_ = 100.0 * secs / (double(n) / kSampleRate);
+	b.load_ = 0;
 }
 
 } // namespace kp

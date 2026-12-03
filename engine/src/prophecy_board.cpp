@@ -3,6 +3,7 @@
 
 #include "emu.h"
 #include <type_traits>
+#include <cmath>
 #include <cstring>
 #include <fstream>
 #include <new>
@@ -257,6 +258,32 @@ void ProphecyBoard::frame(std::int32_t &left, std::int32_t &right)
 	{
 		finish(d);
 		stream_update(d);
+	}
+	left = sext24(m->out[2][0]);
+	right = sext24(m->out[2][1]);
+}
+
+void ProphecyBoard::frame_blend(ProphecyBoard &other, const float ga[4], const float gb[4], std::int32_t &left, std::int32_t &right)
+{
+	other.finish(0);
+	other.m->feedback = m->feedback;   // the shared chain's feedback into both oscillator sections
+	other.stream_update(0);
+	finish(0);
+	stream_update(0);
+	auto &o = m->out[0];
+	const auto &p = other.m->out[0];
+	for (int k = 0; k < 4; k++)
+	{
+		float v = ga[k] * float(sext24(o[k])) + gb[k] * float(sext24(p[k]));
+		v = v > 8388607.0f ? 8388607.0f : (v < -8388608.0f ? -8388608.0f : v);
+		o[k] = u32(s32(std::lrint(v))) & 0x00ffffffU;
+	}
+	for (int d = 1; d < 3; d++)
+	{
+		finish(d);
+		stream_update(d);
+		other.finish(d);
+		other.stream_update(d);
 	}
 	left = sext24(m->out[2][0]);
 	right = sext24(m->out[2][1]);

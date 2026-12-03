@@ -65,6 +65,11 @@ void PolySynth::set_voices(int n)
 	set_layer(false);
 	const int have = loaded_.load(std::memory_order_acquire);
 	n = n < 1 ? 1 : (n > have ? have : n);
+	if (n != voices_ && blend_fade_ > 0)   // the pairs change: the second layer's oscillators stop here
+	{
+		blend_fade_ = 0;
+		gain_ = gain_target_;
+	}
 	for (int k = n; k < voices_; k++)   // dropped: released, silenced, faded out (render)
 	{
 		if (held_[k])
@@ -118,11 +123,13 @@ bool PolySynth::set_layer(bool on)
 			when_[k] = ++clock_;
 		}
 		layer_ = true;
-		gain_[1] = 0.0f;   // the second layer comes in from silence
+		blend_fade_ = 0;
+		gain_[0].fill(1.0f);   // the second layer's oscillators come in from silence
+		gain_[1].fill(0.0f);
 	}
 	else
 	{
-		for (int k = voices_; k < 2 * voices_; k++)   // released, silenced, faded out (render), as dropped voices
+		for (int k = voices_; k < 2 * voices_; k++)   // released and silenced; their oscillators fade out (render)
 		{
 			if (held_[k])
 				v_[k]->note_off(note_[k]);
@@ -130,13 +137,11 @@ bool PolySynth::set_layer(bool on)
 			note_[k] = -1;
 			v_[k]->midi_cc(123, 0);
 			v_[k]->midi_cc(120, 0);
-			if (fade_[k] == 0)
-				fading_++;
-			fade_[k] = kFadeFrames;
 		}
 		layer_ = false;
-		gain_ = { 1.0f, 0.0f };
-		gain_target_ = { 1.0f, 0.0f };
+		blend_fade_ = kFadeFrames;
+		gain_target_[0].fill(1.0f);
+		gain_target_[1].fill(0.0f);
 	}
 	from_ = 0;
 	to_ = active();
@@ -302,7 +307,7 @@ int PolySynth::perf_knob(int knob, int value, pe::Edit out[pe::kSets])
 
 void PolySynth::render(float *left, float *right, int n)
 {
-	if (layer_)
+	if (layer_ || blend_fade_ > 0)
 	{
 		render_layered(left, right, n);
 		return;
@@ -343,31 +348,39 @@ void PolySynth::render(float *left, float *right, int n)
 	}
 }
 
-// Two layers: each voice's output at its layer's gain, the gains moving linearly from where they were to
-// their targets over these n frames (no zipper noise as Morph turns), then voices dropped fading out.
+// Two layers (Morph): each voice and the one mirroring it render as one sound (Synth::render_blend: the second
+// one's oscillators blended into the first one's filters and effects), the lane gains moving linearly from
+// where they were to their targets over these n frames (no zipper noise as Morph turns), or, the layer off,
+// to (1, 0) over the fade's frames left; then voices dropped fading out.
 void PolySynth::render_layered(float *left, float *right, int n)
 {
-	const float d0 = n > 0 ? (gain_target_[0] - gain_[0]) / float(n) : 0.0f;
-	const float d1 = n > 0 ? (gain_target_[1] - gain_[1]) / float(n) : 0.0f;
+	const int span = layer_ ? n : (blend_fade_ > n ? blend_fade_ : n);   // frames to the targets
+	std::array<std::array<float, 4>, 2> start = gain_, end = gain_;
+	for (int l = 0; l < 2; l++)
+		for (int k = 0; k < 4; k++)
+			end[size_t(l)][size_t(k)] += (gain_target_[size_t(l)][size_t(k)] - gain_[size_t(l)][size_t(k)]) * float(n) / float(span);
 	for (int off = 0; off < n;)
 	{
 		const int c = n - off < int(mix_l_.size()) ? n - off : int(mix_l_.size());
+		float g0[2][4], g1[2][4];   // this chunk's gains, start and end
+		for (int l = 0; l < 2; l++)
+			for (int k = 0; k < 4; k++)
+			{
+				const float s0 = start[size_t(l)][size_t(k)], d = end[size_t(l)][size_t(k)] - s0;
+				g0[l][k] = s0 + d * float(off) / float(n);
+				g1[l][k] = s0 + d * float(off + c) / float(n);
+			}
 		for (int i = 0; i < c; i++)
 			left[off + i] = right[off + i] = 0.0f;
-		for (int k = 0; k < 2 * voices_; k++)
+		for (int k = 0; k < voices_; k++)
 		{
-			const int layer = k < voices_ ? 0 : 1;
-			v_[k]->render(mix_l_.data(), mix_r_.data(), c);
-			float g = gain_[size_t(layer)];
-			const float d = layer == 0 ? d0 : d1;
-			for (int i = 0; i < c; i++, g += d)
+			Synth::render_blend(*v_[k], *v_[k + voices_], g0[0], g0[1], g1[0], g1[1], mix_l_.data(), mix_r_.data(), c);
+			for (int i = 0; i < c; i++)
 			{
-				left[off + i] += g * mix_l_[size_t(i)];
-				right[off + i] += g * mix_r_[size_t(i)];
+				left[off + i] += mix_l_[size_t(i)];
+				right[off + i] += mix_r_[size_t(i)];
 			}
 		}
-		gain_[0] += d0 * float(c);
-		gain_[1] += d1 * float(c);
 		for (int k = 2 * voices_; fading_ > 0 && k < kMaxVoices; k++)
 		{
 			if (fade_[k] == 0)
@@ -384,7 +397,13 @@ void PolySynth::render_layered(float *left, float *right, int n)
 		}
 		off += c;
 	}
-	gain_ = gain_target_;
+	gain_ = end;
+	if (!layer_)
+	{
+		blend_fade_ = blend_fade_ > n ? blend_fade_ - n : 0;
+		if (blend_fade_ == 0)
+			gain_ = gain_target_;
+	}
 }
 
 bool PolySynth::sleeping() const

@@ -249,7 +249,72 @@ int main(int argc, char **argv)
 		check(peak > 1e-3 && oa == ob && a.controller_value(0x11) == b.controller_value(0x11),
 		      tag + ": its next note = the final values sent with the note, sample for sample (nothing lost)");
 	}
-	// 5. cost: N voices each holding a note, render time per second of audio
+	// 5. Morph's second layer: voice 1's oscillators (program 1: another OSC Set) blended lane by lane into
+	// voice 0's mixer, filters and effects (program 0); voice 1's own mixer, filters and effects unheard
+	{
+		auto idx = [](const char *n) {
+			for (int i = 0; i < kp::prm::kCount; i++)
+				if (!std::strcmp(kp::prm::kDefs[i].name, n))
+					return i;
+			return -1;
+		};
+		const char *mix[] = { "Mx O1>1 Lvl", "Mx O1>2 Lvl", "Mx O2>1 Lvl", "Mx O2>2 Lvl", "Mx Sub>1 Lvl",
+		                      "Mx Sub>2 Lvl", "Mx Nz>1 Lvl", "Mx Nz>2 Lvl", "Mx FB>1 Lvl", "Mx FB>2 Lvl",
+		                      "Mx O1>1 Int", "Mx O1>2 Int", "Mx O2>1 Int", "Mx O2>2 Int", "Mx Sub>1 Int",   // their modulation
+		                      "Mx Sub>2 Int", "Mx Nz>1 Int", "Mx Nz>2 Int", "Mx FB>1 Int", "Mx FB>2 Int" };
+		// voice 0 program 0, voice 1 program 1, a mixer (levels and their modulation) at 0 where asked, lane gains ga / gb, a note: its output
+		auto blend = [&](bool layer, bool a_mixer, bool b_mixer, float ga, float gb) {
+			auto pp = std::make_unique<kp::PolySynth>();
+			pp->load(argv[1], err);
+			pp->load_all();
+			kp::PolySynth &p = *pp;
+			std::vector<float> out;
+			float l[kBlock], r[kBlock];
+			auto run = [&](int blocks, bool keep) {
+				for (int b = 0; b < blocks; b++)
+				{
+					p.render(l, r, kBlock);
+					for (int i = 0; keep && i < kBlock; i++) { out.push_back(l[i]); out.push_back(r[i]); }
+				}
+			};
+			p.program(0);
+			run(50, false);
+			if (!a_mixer)
+				for (const char *m : mix)
+					p.set_param(idx(m), 0);
+			if (layer)
+			{
+				p.set_layer(true);
+				p.only(1, 2);
+				p.program(1);
+				if (!b_mixer)
+					for (const char *m : mix)
+						p.set_param(idx(m), 0);
+				p.only_from(0);
+				const float a[4] = { ga, ga, ga, ga }, b[4] = { gb, gb, gb, gb };
+				p.set_layer_gains(a, b);
+			}
+			run(50, false);
+			p.note_on(60, 100);
+			run(40, true);
+			return out;
+		};
+		auto rms = [](const std::vector<float> &v) {
+			double e = 0;
+			for (float x : v) e += double(x) * x;
+			return v.empty() ? 0.0 : std::sqrt(e / double(v.size()));
+		};
+		const auto alone = blend(false, true, true, 1, 0), a_only = blend(true, true, true, 1, 0);
+		const auto b_own_mixer = blend(true, false, true, 0, 1), b_through_a = blend(true, true, false, 0, 1);
+		const auto half = blend(true, true, true, 0.7071068f, 0.7071068f), a_mixer_0 = blend(false, false, true, 1, 0);
+		std::printf("     second layer: voice 0 alone rms %.4f; lanes 1/0 %.4f; lanes 0/1 with voice 0's mixer at 0 %.6f "
+		            "(voice 0 alone with its mixer at 0: %.6f), with voice 1's at 0 %.4f; 0.707/0.707 %.4f\n",
+		            rms(alone), rms(a_only), rms(b_own_mixer), rms(a_mixer_0), rms(b_through_a), rms(half));
+		check(alone == a_only && rms(alone) > 1e-3, "Morph layer, lane gains 1 / 0: voice 0's output, sample for sample (nothing of voice 1 leaks)");
+		check(b_own_mixer == a_mixer_0 && rms(b_through_a) > 1e-3,
+		      "Morph layer, lane gains 0 / 1: voice 1's oscillators sound through voice 0's mixer (at 0: voice 0 alone, sample for sample), not its own");
+	}
+	// 6. cost: N voices each holding a note, render time per second of audio
 	{
 		float l[kBlock], r[kBlock];
 		for (int n : { 1, 2, 4, 8 })
@@ -266,6 +331,25 @@ int main(int argc, char **argv)
 			for (int b = 0; b < 300; b++) pp->render(l, r, kBlock);
 			const double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t).count();
 			std::printf("     %d voice%s sounding: %.1f%% of one core\n", n, n > 1 ? "s" : "", 100.0 * s / 3.0);
+		}
+		{
+			auto pp = std::make_unique<kp::PolySynth>();   // one voice and Morph's second layer (another OSC Set)
+			pp->load(argv[1], err);
+			pp->load_all();
+			pp->program(0);
+			pp->set_layer(true);
+			pp->only(1, 2);
+			pp->program(1);
+			pp->only_from(0);
+			const float a[4] = { 0.7071068f, 0.7071068f, 1, 1 }, b[4] = { 0.7071068f, 0.7071068f, 0, 0 };
+			pp->set_layer_gains(a, b);
+			for (int b2 = 0; b2 < 60; b2++) pp->render(l, r, kBlock);
+			pp->note_on(48, 100);
+			for (int b2 = 0; b2 < 30; b2++) pp->render(l, r, kBlock);
+			const auto t = std::chrono::steady_clock::now();
+			for (int b2 = 0; b2 < 300; b2++) pp->render(l, r, kBlock);
+			const double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t).count();
+			std::printf("     1 voice + Morph's second layer sounding: %.1f%% of one core\n", 100.0 * s / 3.0);
 		}
 	}
 	std::printf("%s (%d failures)\n", fails ? "FAIL" : "PASS", fails);

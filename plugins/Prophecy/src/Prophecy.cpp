@@ -1243,12 +1243,36 @@ private:
 	}
 
 	// Morph: the value engine A (the voices you play) gets for parameter i, from your value a and the target's b
-	// at Morph m. Numbers glide (a + (b - a) m). With the same OSC Set the models are the same, so their
-	// parameters glide too and the choices switch at 50%. With different OSC Sets a second layer of voices
-	// plays the target (morph_update): engine A keeps its own models and choices, the second its own, and
-	// the two crossfade; without a spare voice for it (Voices above 4) the choices that are not the models'
-	// switch at 50% and the models stay yours.
+	// at Morph m. Numbers glide (a + (b - a) m), choices switch at 50%. With the same OSC Set that is all
+	// (one engine). With different OSC Sets a second layer of voices plays the target's oscillators
+	// (morph_update), blended into engine A's mixer, filters and effects (PolySynth::render_layered): one
+	// sound with two oscillator sections. An oscillator slot whose model differs between the two sounds
+	// crossfades, and its oscillators' own parameters (the model's, and the OSC1 / OSC2 choices) stay with
+	// their engine, yours in A, the target's in the second; the numbers both have (pitch, LFO amounts)
+	// glide in both. A slot with the same model in both plays from engine A only, its parameters gliding.
+	// Without a spare voice for the second layer (Voices above 4) the differing models stay yours.
 	static int glide(int a, int b, float m) { return int(std::lround(float(a) + float(b - a) * m)); }
+	// the oscillator slot (1, 2) parameter i belongs to: a model's, or OSC1 / OSC2's pitch and LFO; 0 the rest
+	static int osc_slot(int i)
+	{
+		static const std::array<std::int8_t, kp::prm::kCount> slots = [] {
+			std::array<std::int8_t, kp::prm::kCount> s{};
+			for (int k = 0; k < kp::prm::kCount; k++)
+			{
+				const kp::prm::Def &d = kp::prm::kDefs[k];
+				s[size_t(k)] = std::int8_t(d.model != kp::prm::kNone ? d.slot
+				                           : !std::strcmp(d.section, "OSC1") ? 1 : !std::strcmp(d.section, "OSC2") ? 2 : 0);
+			}
+			return s;
+		}();
+		return slots[size_t(i)];
+	}
+	// slot s has different models in the two sounds (so two oscillators crossfade there)
+	bool slot_differs(int s) const
+	{
+		const int os = osc_set_index();
+		return kp::prm::model_of(raw_of(os), s) != kp::prm::model_of(target_raw_[size_t(os)], s);
+	}
 	int engine_a_value(int i) const
 	{
 		const int a = raw_of(i);
@@ -1259,19 +1283,24 @@ private:
 		const int b = target_raw_[size_t(i)];
 		if (morph_same_set_)
 			return choice ? (morph_m_ >= 0.5f ? b : a) : glide(a, b, morph_m_);
-		if (model)
+		if (i == osc_set_index())
+			return a;
+		const int s = osc_slot(i);
+		const bool own = s > 0 && slot_differs(s);
+		if (own && model)
 			return a;
 		if (choice)
-			return synth_.layer() || morph_m_ < 0.5f ? a : b;
+			return (own && synth_.layer()) || morph_m_ < 0.5f ? a : b;
 		return glide(a, b, morph_m_);
 	}
-	// the second layer's: the target's models and choices, the same gliding numbers
+	// the second layer's: its oscillators' own parameters the target's, everything else as engine A has it
 	int engine_b_value(int i) const
 	{
 		const kp::prm::Def &d = kp::prm::kDefs[i];
-		if (d.fmt == kp::prm::Fmt::Choice || d.model != kp::prm::kNone)
+		const int s = osc_slot(i);
+		if (s > 0 && slot_differs(s) && (d.model != kp::prm::kNone || d.fmt == kp::prm::Fmt::Choice))
 			return target_raw_[size_t(i)];
-		return glide(raw_of(i), target_raw_[size_t(i)], morph_m_);
+		return engine_a_value(i);
 	}
 
 	// Save: the sound you play as a 535-byte Prophecy program dump (Parameter Guide 2-4): the loaded program's
@@ -1384,8 +1413,12 @@ private:
 			synth_.set_layer(false);   // its notes released, faded out over 20 ms
 		if (!synth_.layer())
 			return;
-		const float h = morph_m_ * 1.5707963f;   // equal power
-		synth_.set_layer_gains(std::cos(h), std::sin(h));
+		// the oscillator lanes (OSC1, OSC2, sub, noise): a slot whose models differ crossfades at equal power
+		// (two different oscillators); the rest is engine A's alone, its parameters gliding
+		const float h = morph_m_ * 1.5707963f, c = std::cos(h), sn = std::sin(h);
+		const bool x1 = slot_differs(1), x2 = slot_differs(2);
+		const float ga[4] = { x1 ? c : 1.0f, x2 ? c : 1.0f, 1.0f, 1.0f }, gb[4] = { x1 ? sn : 0.0f, x2 ? sn : 0.0f, 0.0f, 0.0f };
+		synth_.set_layer_gains(ga, gb);
 		const int nv = synth_.voices();
 		synth_.only(nv, 2 * nv);
 		for (int i = 0; i < kp::prm::kCount; i++)
