@@ -14,6 +14,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -313,6 +314,44 @@ int main(int argc, char **argv)
 		check(alone == a_only && rms(alone) > 1e-3, "Morph layer, lane gains 1 / 0: voice 0's output, sample for sample (nothing of voice 1 leaks)");
 		check(b_own_mixer == a_mixer_0 && rms(b_through_a) > 1e-3,
 		      "Morph layer, lane gains 0 / 1: voice 1's oscillators sound through voice 0's mixer (at 0: voice 0 alone, sample for sample), not its own");
+		// Morph 100% plays the sub and noise from voice 0, with every value but its models' the target's: they are
+		// the target's own (the sub sample for sample but for a few frames; the noise, random, at the same level)
+		for (auto [pa, pb] : { std::pair<int, int>{ 0, 1 }, { 1, 0 }, { 0, 5 } })
+		{
+			kp::Synth a, b;
+			a.load(argv[1], err);
+			b.load(argv[1], err);
+			const int os = kp::prm::index_of(kp::prm::kOscSetId);
+			float l[kBlock], r[kBlock];
+			auto both = [&](int blocks) { for (int k = 0; k < blocks; k++) { a.render(l, r, kBlock); b.render(l, r, kBlock); } };
+			a.program(pa);
+			b.program(pb);
+			both(50);
+			const auto vb = b.program_params(pb);
+			for (int i = 0; i < kp::prm::kCount; i++)
+				if (i != os && kp::prm::kDefs[i].model == kp::prm::kNone && a.param(i) != vb[size_t(i)])
+					a.set_param(i, vb[size_t(i)]);
+			both(200);
+			a.note_on(60, 100);
+			b.note_on(60, 100);
+			int same = 0;
+			double na = 0, nb = 0;
+			const int frames = 48000;
+			for (int f = 0; f < frames; f++)
+			{
+				a.render(l, r, 1);
+				b.render(l, r, 1);
+				const auto &oa = a.board().outputs(0), &ob = b.board().outputs(0);
+				same += oa[2] == ob[2];
+				const double x = double(std::int32_t(oa[3] << 8) >> 8), y = double(std::int32_t(ob[3] << 8) >> 8);
+				na += x * x;
+				nb += y * y;
+			}
+			const double level = std::sqrt(na / nb);
+			std::printf("     programs %d -> %d at Morph 100%%: sub identical in %d of %d frames; noise level %.4f of the target's\n", pa, pb, same, frames, level);
+			check(same >= frames * 999 / 1000 && std::fabs(level - 1.0) < 0.01,
+			      "programs " + std::to_string(pa) + " -> " + std::to_string(pb) + ": Morph 100%'s sub and noise (voice 0's) are the target's");
+		}
 	}
 	// 6. cost: N voices each holding a note, render time per second of audio
 	{

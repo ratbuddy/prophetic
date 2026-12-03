@@ -67,9 +67,9 @@ sub and noise in all 12 OSC Sets, measured; the mixer levels act on the filter D
 
 | Output | Blend |
 |---|---|
-| OSC1, OSC2: different models in that slot | yours x cos + the target's x sin of Morph x 90 degrees (equal power: two different oscillators), ramped over each block. Each keeps its model's own parameters and the OSC1 / OSC2 choices (pitch LFO select) the whole way: a setting only one model has has nothing to slide toward, so that oscillator's level is what changes (-36 dB at 1%, -16 dB at 10%, -8 dB at 25%, -3 dB at 50%). The numbers both have (pitch, LFO amounts) glide in both |
+| OSC1, OSC2: different models in that slot | yours x cos + the target's x sin of Morph x 90 degrees (equal power: two different oscillators), ramped over each block. Each keeps its model's own parameters the whole way: a setting only one model has has nothing to slide toward, so that oscillator's level is what changes (-36 dB at 1%, -16 dB at 10%, -8 dB at 25%, -3 dB at 50%; at 100% the target's alone). The numbers both have (pitch, LFO amounts) glide in both; the OSC1 / OSC2 choices (pitch LFO select) switch at 50% in your engine, the target's keeps its own |
 | OSC1, OSC2: the same model in that slot | yours only, its parameters gliding toward the target's |
-| Sub, noise | yours only, gliding |
+| Sub, noise | yours only, gliding (two copies of one generator would partly cancel or beat): at 100% your engine has every value but its models' the target's, and its sub equals the target's own sample for sample (all but up to 44 of 48,000 frames for programs 0 -> 1, 1 -> 0, 0 -> 5), its noise (random) at the target's level within 0.2% (`poly_test`) |
 | Everything after the oscillators (mixer, wave shapers, filters, amps, envelopes, LFOs, effects) | one chain: numbers glide, choices switch at 50% |
 
 The second engine starts with the target's program (and a capture's edits), what is not part of a program as the

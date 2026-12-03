@@ -1247,9 +1247,10 @@ private:
 	// (one engine). With different OSC Sets a second layer of voices plays the target's oscillators
 	// (morph_update), blended into engine A's mixer, filters and effects (PolySynth::render_layered): one
 	// sound with two oscillator sections. An oscillator slot whose model differs between the two sounds
-	// crossfades, and its oscillators' own parameters (the model's, and the OSC1 / OSC2 choices) stay with
-	// their engine, yours in A, the target's in the second; the numbers both have (pitch, LFO amounts)
-	// glide in both. A slot with the same model in both plays from engine A only, its parameters gliding.
+	// crossfades, and its models' parameters stay with their engine, yours in A, the target's in the second;
+	// the second keeps its OSC1 / OSC2 choices too, while A's switch at 50% like every choice (the sub and
+	// noise play from A: at 100% A has every value but its models' the target's, and its sub is the target's,
+	// measured). A slot with the same model in both plays from engine A only, its parameters gliding.
 	// Without a spare voice for the second layer (Voices above 4) the differing models stay yours.
 	static int glide(int a, int b, float m) { return int(std::lround(float(a) + float(b - a) * m)); }
 	// the oscillator slot (1, 2) parameter i belongs to: a model's, or OSC1 / OSC2's pitch and LFO; 0 the rest
@@ -1285,12 +1286,10 @@ private:
 			return choice ? (morph_m_ >= 0.5f ? b : a) : glide(a, b, morph_m_);
 		if (i == osc_set_index())
 			return a;
-		const int s = osc_slot(i);
-		const bool own = s > 0 && slot_differs(s);
-		if (own && model)
+		if (model && slot_differs(d.slot))
 			return a;
 		if (choice)
-			return (own && synth_.layer()) || morph_m_ < 0.5f ? a : b;
+			return morph_m_ < 0.5f ? a : b;
 		return glide(a, b, morph_m_);
 	}
 	// the second layer's: its oscillators' own parameters the target's, everything else as engine A has it
@@ -1415,7 +1414,8 @@ private:
 			return;
 		// the oscillator lanes (OSC1, OSC2, sub, noise): a slot whose models differ crossfades at equal power
 		// (two different oscillators); the rest is engine A's alone, its parameters gliding
-		const float h = morph_m_ * 1.5707963f, c = std::cos(h), sn = std::sin(h);
+		const float h = morph_m_ * 1.5707963f;
+		const float c = morph_m_ >= 1.0f ? 0.0f : std::cos(h), sn = morph_m_ >= 1.0f ? 1.0f : std::sin(h);   // 100%: the target's alone
 		const bool x1 = slot_differs(1), x2 = slot_differs(2);
 		const float ga[4] = { x1 ? c : 1.0f, x2 ? c : 1.0f, 1.0f, 1.0f }, gb[4] = { x1 ? sn : 0.0f, x2 ? sn : 0.0f, 0.0f, 0.0f };
 		synth_.set_layer_gains(ga, gb);
