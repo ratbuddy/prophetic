@@ -471,7 +471,7 @@ def build_pages(base, params_by_name, slots, remote=True):
                 pages.append({"key": key, "name": sub, "subs": subs, "controls": model_page(sub, base, params_by_name, ctl, slots),
                               "model": params_by_name["%s Model" % sub]})
                 continue
-            if sub == "PERF":   # a switch not on the base pages (Mutate) is a button
+            if sub == "PERF":   # a switch not on the base pages is a button
                 spec = [ctl.get(n) or ({"param": n, "widget": "switch"} if params_by_name.get(n, {}).get("kind") == "bool" else {"param": n})
                         for n in PERF]
             elif sub in ("MIDI", "MORPH"):

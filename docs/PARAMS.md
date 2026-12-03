@@ -31,7 +31,7 @@ Model defaults: 7 x 34 bytes in the V55 ROM (korgpro20 ic12 0x3C587: Standard, C
 | Edits vs the oracle on DSP coefficient memory (`reference/wsl/probe_edit_cmem.sh`: 10 mixed edits incl. an OSC1 model parameter) | 738 static coefficient words: all equal, unedited and edited |
 | OSC Set changes vs the oracle | Set 1: 20/20 changed words equal; Set 5: 57/60; Set 10: 118/122; Set 12: 127/128 (the rest differ in high bytes only: reload timing, the V55 needs about 140 ms to send the record) |
 | `engine/test/param_test` | presets = edit buffer for all programs, every active parameter round-trips, inactive model edits dropped, OSC Set loads defaults |
-| `plugins/Prophecy/test/plugin_test` (built plugin through VST2) | edits audible, project restore keeps edits, preset change clears edits and keeps Volume, OSC Set updates the model pages, arpeggiator latch, Perf Knob edits show and restore, CC19, PE switches, NRPN, Wheel 1/2 = their MIDI messages, MODEL page helpers, project restore of a MODEL page edit, a wheel position and a 0.1.x project, MIDI CC 102-118 on the skin pages |
+| `plugins/Prophecy/test/plugin_test` (built plugin through VST2) | edits audible, project restore keeps edits, preset change clears edits and keeps Volume, OSC Set updates the model pages, arpeggiator latch, Perf Knob edits show and restore, CC19, PE switches, NRPN, Wheel 1/2 = their MIDI messages, MODEL page helpers, project restore of a MODEL page edit, a wheel position and a 0.1.x project, MIDI CC 102-118 on the skin pages, Transpose (+12 on key 60 = key 72), Morph (0 / 50 / 100%, a sweep, a new Morph To, a return to 0), Capture and Save |
 
 ## Performance Editor
 
@@ -96,3 +96,12 @@ The five PE knobs and four PE sets (`engine/src/control/perf.h`), reimplemented 
 | 719-725 | Pat Ed Step, Pat Tone (1-12, Loop), Pat Velocity, Pat Gate (Off, 1-100 %), Pat Offset (-49..+49 %), Arp Type, Arp Oct Alt | Arpeggio Pattern Define for the selected pattern (DEFINE page); each pattern also keeps its own Step / Sort / zone / Velocity / Gate / intensities, as on the Prophecy; all 10 patterns are saved with projects |
 | 726-728 | MIDI In 1 - MIDI In 3 | display only: the last three MIDI messages received, the track's and the own MIDI port's, newest first (realtime messages not shown; SysEx as its first bytes, `F0 xx xx ..`) |
 | 729 | MIDI Log | on: every MIDI message received is appended to `Content/midi_log.txt` in the plugin folder (time, status, data) by a background thread, not the audio thread; SysEx whole on one line (a longer one: its first 512 bytes, then `... (n bytes)`) |
+| 730 | Idle Sleep | On (default): voices with nothing to play sleep and take the values with their next note; MIX > MIXER |
+| 731 | Voices | 1-8 (default 1): one complete engine per voice; PLAY > PERF |
+| 732-736 | Wheel 1, Wheel 2, Wheel 3, Ribbon X, Ribbon Z | PLAY > PERF; each sends what the program's Controller Assignment gives it ([UI.md](UI.md), "Controllers") |
+| 737-738 | Help, Help Item | the skin's help panel; they do not touch the sound ([UI.md](UI.md), "Help") |
+| 739-770 | Model1 Ctrl 1-16, Model2 Ctrl 1-16 | MODEL > OSC1 / OSC2: control k of the active model in that slot, 0..1 ([UI.md](UI.md), "Model pages") |
+| 771-775 | CC Mode, Grid A Page, Grid B Page, MIDI Port, Follow Page | PLAY > MIDI, saved with projects ([UI.md](UI.md), "MIDI control of the pages") |
+| 776-791 | Follow Ctrl 1-16 | PLAY > FOLLOW: control k of the page Follow Page names, 0..1 |
+| 792-807 | Follow Name 1-16 | display only: the labels PLAY > FOLLOW shows |
+| 808-811 | Morph, Capture, Morph To, Save | PLAY > MORPH (Morph also on PLAY > PERF); Capture 1-4 and Morph are saved with projects ([UI.md](UI.md), "Morph") |

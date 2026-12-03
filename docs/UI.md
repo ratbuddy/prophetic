@@ -152,7 +152,8 @@ their modulation at 0, the output is voice 0's alone with its mixer at 0, sample
 voice 1 with another F1 Type, outputs 0.5 / 0.5: the mean of program 0 alone with each F1 Type, sample for sample; one
 voice with the layer costs 12-14% of one core on the PC (four runs) against 6.1% without. Fast link: a program change
 then a note against the UART's pace, 4 programs: spectrum 1.000, 0.00 dB; a sweep of 13,878 edits over 201 blocks:
-nothing left waiting after any block, no coefficient write dropped. Not yet heard on the MPC.
+nothing left waiting after any block, no coefficient write dropped. On the device (MPC Live III, MPC OS 3.10.1,
+2026-12-03): Morph sweeps and Morph To changes play on a track; the timings above are `plugin_test`'s.
 
 ### Transpose
 
@@ -203,7 +204,7 @@ A hardware controller with 16 knobs or encoders can work the pages: MIDI CC 118 
 its 16 controls, row by row from the top left (CC 102-105 the top row, CC 114-117 the bottom row). A controller with
 two such grids (32 encoders) works two pages at once: grid A through the track, grid B through Prophetic's own MIDI
 port (below). The table is `plugins/Prophecy/src/page_slots.inc`, written by `tools/gen_prophecy_skin.py` with the
-skin, so it always matches the screen. CC 118 numbers the pages of the sound; PLAY > MIDI and FOLLOW have none.
+skin, so it always matches the screen. CC 118 numbers the pages of the sound; PLAY > MORPH, MIDI and FOLLOW have none.
 A setup for the Intech EN16 (16 relative encoders, its pushes as the 8 keys): [EN16.md](EN16.md).
 
 | CC 118 | Page | CC 118 | Page | CC 118 | Page |
