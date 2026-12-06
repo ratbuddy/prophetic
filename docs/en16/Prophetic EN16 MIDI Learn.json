@@ -16,11 +16,11 @@
             "events": [
                 {
                     "event": 0,
-                    "config": "--[[@sec]]self:emo(1)self:ev0(0)self:emi(0)self:ema(127)self:ese(100)--[[@cb]]self:glc(2,{{0,255,60,1}}) self:glp(2,12) self:glc(1,{{255,255,255,1}}) self:glp(1,0)"
+                    "config": "--[[@sec]]self:emo(1)self:ev0(100)self:emi(0)self:ema(127)self:ese(100)--[[@cb]]self:glc(2,{{0,255,60,1}}) self:glp(2,12) self:glc(1,{{255,255,255,1}}) self:glp(1,0)"
                 },
                 {
                     "event": 2,
-                    "config": "--[[@cb]]if self:est()~=64 then gms(1,176,102+self:ind(),self:est()) self:glp(2,200) gtt(self:ind(),150) end"
+                    "config": "--[[@cb]]if self:est()~=64 then local d=self:est()-64 if d>1 or d<-1 then d=math.max(-63,math.min(63,d*2)) end gms(1,176,102+self:ind(),64+d) self:glp(2,200) gtt(self:ind(),150) end"
                 },
                 {
                     "event": 3,
@@ -37,11 +37,11 @@
             "events": [
                 {
                     "event": 0,
-                    "config": "--[[@sec]]self:emo(1)self:ev0(0)self:emi(0)self:ema(127)self:ese(100)--[[@cb]]self:glc(2,{{0,255,60,1}}) self:glp(2,12) self:glc(1,{{255,255,255,1}}) self:glp(1,0)"
+                    "config": "--[[@sec]]self:emo(1)self:ev0(100)self:emi(0)self:ema(127)self:ese(100)--[[@cb]]self:glc(2,{{0,255,60,1}}) self:glp(2,12) self:glc(1,{{255,255,255,1}}) self:glp(1,0)"
                 },
                 {
                     "event": 2,
-                    "config": "--[[@cb]]if self:est()~=64 then gms(1,176,102+self:ind(),self:est()) self:glp(2,200) gtt(self:ind(),150) end"
+                    "config": "--[[@cb]]if self:est()~=64 then local d=self:est()-64 if d>1 or d<-1 then d=math.max(-63,math.min(63,d*2)) end gms(1,176,102+self:ind(),64+d) self:glp(2,200) gtt(self:ind(),150) end"
                 },
                 {
                     "event": 3,
@@ -58,11 +58,11 @@
             "events": [
                 {
                     "event": 0,
-                    "config": "--[[@sec]]self:emo(1)self:ev0(0)self:emi(0)self:ema(127)self:ese(100)--[[@cb]]self:glc(2,{{0,255,60,1}}) self:glp(2,12) self:glc(1,{{255,255,255,1}}) self:glp(1,0)"
+                    "config": "--[[@sec]]self:emo(1)self:ev0(100)self:emi(0)self:ema(127)self:ese(100)--[[@cb]]self:glc(2,{{0,255,60,1}}) self:glp(2,12) self:glc(1,{{255,255,255,1}}) self:glp(1,0)"
                 },
                 {
                     "event": 2,
-                    "config": "--[[@cb]]if self:est()~=64 then gms(1,176,102+self:ind(),self:est()) self:glp(2,200) gtt(self:ind(),150) end"
+                    "config": "--[[@cb]]if self:est()~=64 then local d=self:est()-64 if d>1 or d<-1 then d=math.max(-63,math.min(63,d*2)) end gms(1,176,102+self:ind(),64+d) self:glp(2,200) gtt(self:ind(),150) end"
                 },
                 {
                     "event": 3,
@@ -79,11 +79,11 @@
             "events": [
                 {
                     "event": 0,
-                    "config": "--[[@sec]]self:emo(1)self:ev0(0)self:emi(0)self:ema(127)self:ese(100)--[[@cb]]self:glc(2,{{0,255,60,1}}) self:glp(2,12) self:glc(1,{{255,255,255,1}}) self:glp(1,0)"
+                    "config": "--[[@sec]]self:emo(1)self:ev0(100)self:emi(0)self:ema(127)self:ese(100)--[[@cb]]self:glc(2,{{0,255,60,1}}) self:glp(2,12) self:glc(1,{{255,255,255,1}}) self:glp(1,0)"
                 },
                 {
                     "event": 2,
-                    "config": "--[[@cb]]if self:est()~=64 then gms(1,176,102+self:ind(),self:est()) self:glp(2,200) gtt(self:ind(),150) end"
+                    "config": "--[[@cb]]if self:est()~=64 then local d=self:est()-64 if d>1 or d<-1 then d=math.max(-63,math.min(63,d*2)) end gms(1,176,102+self:ind(),64+d) self:glp(2,200) gtt(self:ind(),150) end"
                 },
                 {
                     "event": 3,
@@ -100,11 +100,11 @@
             "events": [
                 {
                     "event": 0,
-                    "config": "--[[@sec]]self:emo(1)self:ev0(0)self:emi(0)self:ema(127)self:ese(100)--[[@cb]]self:glc(2,{{0,255,60,1}}) self:glp(2,12) self:glc(1,{{255,255,255,1}}) self:glp(1,0)"
+                    "config": "--[[@sec]]self:emo(1)self:ev0(100)self:emi(0)self:ema(127)self:ese(100)--[[@cb]]self:glc(2,{{0,255,60,1}}) self:glp(2,12) self:glc(1,{{255,255,255,1}}) self:glp(1,0)"
                 },
                 {
                     "event": 2,
-                    "config": "--[[@cb]]if self:est()~=64 then gms(1,176,102+self:ind(),self:est()) self:glp(2,200) gtt(self:ind(),150) end"
+                    "config": "--[[@cb]]if self:est()~=64 then local d=self:est()-64 if d>1 or d<-1 then d=math.max(-63,math.min(63,d*2)) end gms(1,176,102+self:ind(),64+d) self:glp(2,200) gtt(self:ind(),150) end"
                 },
                 {
                     "event": 3,
@@ -121,11 +121,11 @@
             "events": [
                 {
                     "event": 0,
-                    "config": "--[[@sec]]self:emo(1)self:ev0(0)self:emi(0)self:ema(127)self:ese(100)--[[@cb]]self:glc(2,{{0,255,60,1}}) self:glp(2,12) self:glc(1,{{255,255,255,1}}) self:glp(1,0)"
+                    "config": "--[[@sec]]self:emo(1)self:ev0(100)self:emi(0)self:ema(127)self:ese(100)--[[@cb]]self:glc(2,{{0,255,60,1}}) self:glp(2,12) self:glc(1,{{255,255,255,1}}) self:glp(1,0)"
                 },
                 {
                     "event": 2,
-                    "config": "--[[@cb]]if self:est()~=64 then gms(1,176,102+self:ind(),self:est()) self:glp(2,200) gtt(self:ind(),150) end"
+                    "config": "--[[@cb]]if self:est()~=64 then local d=self:est()-64 if d>1 or d<-1 then d=math.max(-63,math.min(63,d*2)) end gms(1,176,102+self:ind(),64+d) self:glp(2,200) gtt(self:ind(),150) end"
                 },
                 {
                     "event": 3,
@@ -142,11 +142,11 @@
             "events": [
                 {
                     "event": 0,
-                    "config": "--[[@sec]]self:emo(1)self:ev0(0)self:emi(0)self:ema(127)self:ese(100)--[[@cb]]self:glc(2,{{0,255,60,1}}) self:glp(2,12) self:glc(1,{{255,255,255,1}}) self:glp(1,0)"
+                    "config": "--[[@sec]]self:emo(1)self:ev0(100)self:emi(0)self:ema(127)self:ese(100)--[[@cb]]self:glc(2,{{0,255,60,1}}) self:glp(2,12) self:glc(1,{{255,255,255,1}}) self:glp(1,0)"
                 },
                 {
                     "event": 2,
-                    "config": "--[[@cb]]if self:est()~=64 then gms(1,176,102+self:ind(),self:est()) self:glp(2,200) gtt(self:ind(),150) end"
+                    "config": "--[[@cb]]if self:est()~=64 then local d=self:est()-64 if d>1 or d<-1 then d=math.max(-63,math.min(63,d*2)) end gms(1,176,102+self:ind(),64+d) self:glp(2,200) gtt(self:ind(),150) end"
                 },
                 {
                     "event": 3,
@@ -163,11 +163,11 @@
             "events": [
                 {
                     "event": 0,
-                    "config": "--[[@sec]]self:emo(1)self:ev0(0)self:emi(0)self:ema(127)self:ese(100)--[[@cb]]self:glc(2,{{0,255,60,1}}) self:glp(2,12) self:glc(1,{{255,255,255,1}}) self:glp(1,0)"
+                    "config": "--[[@sec]]self:emo(1)self:ev0(100)self:emi(0)self:ema(127)self:ese(100)--[[@cb]]self:glc(2,{{0,255,60,1}}) self:glp(2,12) self:glc(1,{{255,255,255,1}}) self:glp(1,0)"
                 },
                 {
                     "event": 2,
-                    "config": "--[[@cb]]if self:est()~=64 then gms(1,176,102+self:ind(),self:est()) self:glp(2,200) gtt(self:ind(),150) end"
+                    "config": "--[[@cb]]if self:est()~=64 then local d=self:est()-64 if d>1 or d<-1 then d=math.max(-63,math.min(63,d*2)) end gms(1,176,102+self:ind(),64+d) self:glp(2,200) gtt(self:ind(),150) end"
                 },
                 {
                     "event": 3,
@@ -184,11 +184,11 @@
             "events": [
                 {
                     "event": 0,
-                    "config": "--[[@sec]]self:emo(1)self:ev0(0)self:emi(0)self:ema(127)self:ese(100)--[[@cb]]self:glc(2,{{0,255,60,1}}) self:glp(2,12) self:glc(1,{{255,255,255,1}}) self:glp(1,0)"
+                    "config": "--[[@sec]]self:emo(1)self:ev0(100)self:emi(0)self:ema(127)self:ese(100)--[[@cb]]self:glc(2,{{0,255,60,1}}) self:glp(2,12) self:glc(1,{{255,255,255,1}}) self:glp(1,0)"
                 },
                 {
                     "event": 2,
-                    "config": "--[[@cb]]if self:est()~=64 then gms(1,176,102+self:ind(),self:est()) self:glp(2,200) gtt(self:ind(),150) end"
+                    "config": "--[[@cb]]if self:est()~=64 then local d=self:est()-64 if d>1 or d<-1 then d=math.max(-63,math.min(63,d*2)) end gms(1,176,102+self:ind(),64+d) self:glp(2,200) gtt(self:ind(),150) end"
                 },
                 {
                     "event": 3,
@@ -205,11 +205,11 @@
             "events": [
                 {
                     "event": 0,
-                    "config": "--[[@sec]]self:emo(1)self:ev0(0)self:emi(0)self:ema(127)self:ese(100)--[[@cb]]self:glc(2,{{0,255,60,1}}) self:glp(2,12) self:glc(1,{{255,255,255,1}}) self:glp(1,0)"
+                    "config": "--[[@sec]]self:emo(1)self:ev0(100)self:emi(0)self:ema(127)self:ese(100)--[[@cb]]self:glc(2,{{0,255,60,1}}) self:glp(2,12) self:glc(1,{{255,255,255,1}}) self:glp(1,0)"
                 },
                 {
                     "event": 2,
-                    "config": "--[[@cb]]if self:est()~=64 then gms(1,176,102+self:ind(),self:est()) self:glp(2,200) gtt(self:ind(),150) end"
+                    "config": "--[[@cb]]if self:est()~=64 then local d=self:est()-64 if d>1 or d<-1 then d=math.max(-63,math.min(63,d*2)) end gms(1,176,102+self:ind(),64+d) self:glp(2,200) gtt(self:ind(),150) end"
                 },
                 {
                     "event": 3,
@@ -226,11 +226,11 @@
             "events": [
                 {
                     "event": 0,
-                    "config": "--[[@sec]]self:emo(1)self:ev0(0)self:emi(0)self:ema(127)self:ese(100)--[[@cb]]self:glc(2,{{0,255,60,1}}) self:glp(2,12) self:glc(1,{{255,255,255,1}}) self:glp(1,0)"
+                    "config": "--[[@sec]]self:emo(1)self:ev0(100)self:emi(0)self:ema(127)self:ese(100)--[[@cb]]self:glc(2,{{0,255,60,1}}) self:glp(2,12) self:glc(1,{{255,255,255,1}}) self:glp(1,0)"
                 },
                 {
                     "event": 2,
-                    "config": "--[[@cb]]if self:est()~=64 then gms(1,176,102+self:ind(),self:est()) self:glp(2,200) gtt(self:ind(),150) end"
+                    "config": "--[[@cb]]if self:est()~=64 then local d=self:est()-64 if d>1 or d<-1 then d=math.max(-63,math.min(63,d*2)) end gms(1,176,102+self:ind(),64+d) self:glp(2,200) gtt(self:ind(),150) end"
                 },
                 {
                     "event": 3,
@@ -247,11 +247,11 @@
             "events": [
                 {
                     "event": 0,
-                    "config": "--[[@sec]]self:emo(1)self:ev0(0)self:emi(0)self:ema(127)self:ese(100)--[[@cb]]self:glc(2,{{0,255,60,1}}) self:glp(2,12) self:glc(1,{{255,255,255,1}}) self:glp(1,0)"
+                    "config": "--[[@sec]]self:emo(1)self:ev0(100)self:emi(0)self:ema(127)self:ese(100)--[[@cb]]self:glc(2,{{0,255,60,1}}) self:glp(2,12) self:glc(1,{{255,255,255,1}}) self:glp(1,0)"
                 },
                 {
                     "event": 2,
-                    "config": "--[[@cb]]if self:est()~=64 then gms(1,176,102+self:ind(),self:est()) self:glp(2,200) gtt(self:ind(),150) end"
+                    "config": "--[[@cb]]if self:est()~=64 then local d=self:est()-64 if d>1 or d<-1 then d=math.max(-63,math.min(63,d*2)) end gms(1,176,102+self:ind(),64+d) self:glp(2,200) gtt(self:ind(),150) end"
                 },
                 {
                     "event": 3,
@@ -268,11 +268,11 @@
             "events": [
                 {
                     "event": 0,
-                    "config": "--[[@sec]]self:emo(1)self:ev0(0)self:emi(0)self:ema(127)self:ese(100)--[[@cb]]self:glc(2,{{0,255,60,1}}) self:glp(2,12) self:glc(1,{{255,255,255,1}}) self:glp(1,0)"
+                    "config": "--[[@sec]]self:emo(1)self:ev0(100)self:emi(0)self:ema(127)self:ese(100)--[[@cb]]self:glc(2,{{0,255,60,1}}) self:glp(2,12) self:glc(1,{{255,255,255,1}}) self:glp(1,0)"
                 },
                 {
                     "event": 2,
-                    "config": "--[[@cb]]if self:est()~=64 then gms(1,176,102+self:ind(),self:est()) self:glp(2,200) gtt(self:ind(),150) end"
+                    "config": "--[[@cb]]if self:est()~=64 then local d=self:est()-64 if d>1 or d<-1 then d=math.max(-63,math.min(63,d*2)) end gms(1,176,102+self:ind(),64+d) self:glp(2,200) gtt(self:ind(),150) end"
                 },
                 {
                     "event": 3,
@@ -289,11 +289,11 @@
             "events": [
                 {
                     "event": 0,
-                    "config": "--[[@sec]]self:emo(1)self:ev0(0)self:emi(0)self:ema(127)self:ese(100)--[[@cb]]self:glc(2,{{0,255,60,1}}) self:glp(2,12) self:glc(1,{{255,255,255,1}}) self:glp(1,0)"
+                    "config": "--[[@sec]]self:emo(1)self:ev0(100)self:emi(0)self:ema(127)self:ese(100)--[[@cb]]self:glc(2,{{0,255,60,1}}) self:glp(2,12) self:glc(1,{{255,255,255,1}}) self:glp(1,0)"
                 },
                 {
                     "event": 2,
-                    "config": "--[[@cb]]if self:est()~=64 then gms(1,176,102+self:ind(),self:est()) self:glp(2,200) gtt(self:ind(),150) end"
+                    "config": "--[[@cb]]if self:est()~=64 then local d=self:est()-64 if d>1 or d<-1 then d=math.max(-63,math.min(63,d*2)) end gms(1,176,102+self:ind(),64+d) self:glp(2,200) gtt(self:ind(),150) end"
                 },
                 {
                     "event": 3,
@@ -310,11 +310,11 @@
             "events": [
                 {
                     "event": 0,
-                    "config": "--[[@sec]]self:emo(1)self:ev0(0)self:emi(0)self:ema(127)self:ese(100)--[[@cb]]self:glc(2,{{0,255,60,1}}) self:glp(2,12) self:glc(1,{{255,255,255,1}}) self:glp(1,0)"
+                    "config": "--[[@sec]]self:emo(1)self:ev0(100)self:emi(0)self:ema(127)self:ese(100)--[[@cb]]self:glc(2,{{0,255,60,1}}) self:glp(2,12) self:glc(1,{{255,255,255,1}}) self:glp(1,0)"
                 },
                 {
                     "event": 2,
-                    "config": "--[[@cb]]if self:est()~=64 then gms(1,176,102+self:ind(),self:est()) self:glp(2,200) gtt(self:ind(),150) end"
+                    "config": "--[[@cb]]if self:est()~=64 then local d=self:est()-64 if d>1 or d<-1 then d=math.max(-63,math.min(63,d*2)) end gms(1,176,102+self:ind(),64+d) self:glp(2,200) gtt(self:ind(),150) end"
                 },
                 {
                     "event": 3,
@@ -331,11 +331,11 @@
             "events": [
                 {
                     "event": 0,
-                    "config": "--[[@sec]]self:emo(1)self:ev0(0)self:emi(0)self:ema(127)self:ese(100)--[[@cb]]self:glc(2,{{0,255,60,1}}) self:glp(2,12) self:glc(1,{{255,255,255,1}}) self:glp(1,0)"
+                    "config": "--[[@sec]]self:emo(1)self:ev0(100)self:emi(0)self:ema(127)self:ese(100)--[[@cb]]self:glc(2,{{0,255,60,1}}) self:glp(2,12) self:glc(1,{{255,255,255,1}}) self:glp(1,0)"
                 },
                 {
                     "event": 2,
-                    "config": "--[[@cb]]if self:est()~=64 then gms(1,176,102+self:ind(),self:est()) self:glp(2,200) gtt(self:ind(),150) end"
+                    "config": "--[[@cb]]if self:est()~=64 then local d=self:est()-64 if d>1 or d<-1 then d=math.max(-63,math.min(63,d*2)) end gms(1,176,102+self:ind(),64+d) self:glp(2,200) gtt(self:ind(),150) end"
                 },
                 {
                     "event": 3,

@@ -29,8 +29,13 @@ from pathlib import Path
 PAGES_PER_KEY = [3, 4, 2, 2, 2, 2, 8, 3]
 assert sum(PAGES_PER_KEY) == 26
 
-# relative (binary offset), no acceleration: one detent = one step
-ENC_MODE = "--[[@sec]]self:emo(1)self:ev0(0)self:emi(0)self:ema(127)self:ese(100)"
+# relative (binary offset) with Grid's acceleration (encoder velocity; grid-fw grid_ui_encoder.c:
+# steps = 1 + (625 - ms^2) / 75 * velocity / 100, ms the time since the last detent, 1-25), and an accelerated step
+# (more than 1) times BOOST: detents more than 25 ms apart stay one step each (fine control), a twist of the fingers
+# (about 11 detents 10-20 ms apart) gives 6-16 a detent, the whole of 0-127 or so. Prophetic takes any 64 +- n.
+# Velocity 0 and no boost: 127 detents (5 turns) for 0-127; Grid's default 50: 3-4 twists (tried 2026-12-05)
+VELOCITY, BOOST = 100, 2
+ENC_MODE = f"--[[@sec]]self:emo(1)self:ev0({VELOCITY})self:emi(0)self:ema(127)self:ese(100)"
 UTILITY = "--[[@cb]]if gpc()==0 then gpl(1) else gpl(0) end"   # page 1 <-> page 2
 
 # LEDs (grid-fw simplecolor.lua): layer 2 (encoder) a colour per row at REST brightness, FLASH for FLASH_MS after
@@ -58,8 +63,9 @@ def profile(name, description, channel, buttons):
     rel = "if not Rel then Rel=1 gms(0,176,119,1) end " if buttons else ""
     # a page load runs every encoder's turn script once with no movement (grid-fw grid_ui_encoder.h post_init_cb:
     # init, button, encoder); est() is 64 then, so the guard keeps a load from sending MIDI or flashing
-    turn = (f"--[[@cb]]if self:est()~=64 then {rel}gms({channel},176,102+self:ind(),self:est()) "
-            f"self:glp(2,{FLASH}) gtt(self:ind(),{FLASH_MS}) end")
+    turn = (f"--[[@cb]]if self:est()~=64 then {rel}local d=self:est()-64 "
+            f"if d>1 or d<-1 then d=math.max(-63,math.min(63,d*{BOOST})) end "
+            f"gms({channel},176,102+self:ind(),64+d) self:glp(2,{FLASH}) gtt(self:ind(),{FLASH_MS}) end")
     rest = f"--[[@cb]]gtp(self:ind()) self:glp(2,{REST})"
 
     def init(i):
