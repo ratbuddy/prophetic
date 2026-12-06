@@ -246,12 +246,65 @@ void host_notify_tests(AEffect *(*entry)(audioMasterCallback))
 	}
 }
 
+// Voices changed while keys are down (MPC, 2026-12-05: Voices raised during a held note, a second note added,
+// both released, and a note went on sounding): every note released leaves silence, whatever Voices did while
+// it was down. Alone: plugin_test <library> voices
+void voice_change_tests(AEffect *(*entry)(audioMasterCallback))
+{
+	struct Step { double at; int status, note; };   // a note on (0x90) / off (0x80), or Voices (0xff: note = count)
+	auto play = [&](const char *what, const std::vector<Step> &steps) {
+		Instance v(entry);
+		for (int i = 0; i < 3000 && v.disp(effVendorSpecific, 0x4b50766c) < 8; i++)   // the voices load in the background
+			std::this_thread::sleep_for(std::chrono::milliseconds(10));
+		const int voices = v.param("Voices");
+		v.disp(effSetProgram, 0, 19);
+		v.run(0.8);
+		double t = 0, during = 0;
+		for (const Step &s : steps)
+		{
+			if (s.at > t)
+			{
+				during = std::max(during, v.run(s.at - t));
+				t = s.at;
+			}
+			if (s.status == 0xff)
+				v.e->setParameter(v.e, voices, float(s.note - 1) / float(kp_max_voices() - 1));
+			else
+				v.midi(s.status, s.note, s.status == 0x90 ? 100 : 0);
+		}
+		v.run(3.0);   // the release
+		const double after = v.run(1.0);
+		std::printf("     %s: rms while playing %.4f, 3 s after the last note-off %.6f\n", what, during, after);
+		check(during > 1e-3 && after < 1e-4, (std::string("every note released is silent: ") + what).c_str());
+	};
+	// the MPC's log: 59 held, Voices 1 -> 4, 57 added, 59 released, 57 released
+	play("Voices 1 -> 4 under a held note, a second note, both released",
+	     { { 0.0, 0x90, 59 }, { 0.5, 0xff, 4 }, { 1.0, 0x90, 57 }, { 1.5, 0x80, 59 }, { 2.0, 0x80, 57 } });
+	// and the rest of it: 59 again, 57 released, 71 added, both released
+	play("Voices 1 -> 4, then notes over one another as on the MPC",
+	     { { 0.0, 0x90, 59 }, { 0.5, 0xff, 4 }, { 1.0, 0x90, 57 }, { 1.5, 0x80, 59 }, { 1.8, 0x90, 59 }, { 2.3, 0x80, 57 },
+	       { 2.8, 0x90, 71 }, { 3.3, 0x80, 71 }, { 3.4, 0x80, 59 } });
+	// two keys down on one voice (legato), then Voices up: releasing them in either order is silent
+	play("two keys held on one voice, Voices 1 -> 4, released first-down first",
+	     { { 0.0, 0x90, 59 }, { 0.3, 0x90, 57 }, { 0.6, 0xff, 4 }, { 1.0, 0x80, 59 }, { 1.5, 0x80, 57 } });
+	// and down again: Voices 4 -> 1 with three notes, released
+	play("Voices 4 -> 1 under three notes, released",
+	     { { 0.0, 0xff, 4 }, { 0.3, 0x90, 60 }, { 0.4, 0x90, 64 }, { 0.5, 0x90, 67 }, { 1.0, 0xff, 1 }, { 1.5, 0x80, 60 },
+	       { 1.6, 0x80, 64 }, { 1.7, 0x80, 67 } });
+}
+
 int main(int argc, char **argv)
 {
 	if (argc < 2) { std::fprintf(stderr, "usage: %s <plugin library>\n", argv[0]); return 2; }
 	void *lib = open_lib(argv[1]);
 	auto entry = lib ? (AEffect *(*)(audioMasterCallback))sym(lib, "VSTPluginMain") : nullptr;
 	if (!entry) { std::fprintf(stderr, "cannot load %s\n", argv[1]); return 2; }
+	if (argc > 2 && std::strcmp(argv[2], "voices") == 0)
+	{
+		voice_change_tests(entry);
+		std::printf("%s (%d failures)\n", fails ? "FAIL" : "PASS", fails);
+		return fails ? 1 : 0;
+	}
 	if (argc > 2 && std::strcmp(argv[2], "notify") == 0)
 	{
 		host_notify_tests(entry);
@@ -1613,6 +1666,7 @@ int main(int argc, char **argv)
 				fs::remove(newest, ec);
 		}
 	}
+	voice_change_tests(entry);
 	host_notify_tests(entry);
 	std::printf("%s (%d failures)\n", fails ? "FAIL" : "PASS", fails);
 	return fails ? 1 : 0;

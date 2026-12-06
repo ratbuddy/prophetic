@@ -17,6 +17,7 @@
 
 #include <array>
 #include <atomic>
+#include <bitset>
 #include <memory>
 #include <string>
 #include <thread>
@@ -159,7 +160,16 @@ private:
 	std::array<int, kMaxVoices> fade_{};          // frames of fade-out left (voices dropped)
 	int fading_ = 0;                              // voices with fade_ > 0
 	std::array<int, kMaxVoices> note_{};          // the voice's note (-1: none yet)
-	std::array<bool, kMaxVoices> held_{};         // its key is down
+	std::array<bool, kMaxVoices> held_{};         // a key of it is down (keys_ not empty)
+	// The keys each voice has been sent and not yet released. One voice can hold several: with voices() == 1
+	// every note goes to voice 0, and the Prophecy, monophonic, plays the last and keeps the others (released,
+	// it goes back to one still down). A note-off goes to every voice holding the key, so a change of Voices
+	// while keys are down cannot leave one held (2026-12-05: Voices raised during a note, a second note
+	// added, both released, and voice 0 went back to the first key for good).
+	std::array<std::bitset<128>, kMaxVoices> keys_{};
+	void press(int k, int note, int velocity);       // note on, to voice k
+	void release(int k, int note, int velocity);     // note off, to voice k if it holds the key
+	void release_all(int k);                         // note off for every key voice k holds
 	std::array<std::uint64_t, kMaxVoices> when_{};   // last note on / off (allocation order)
 	std::uint64_t clock_ = 0;
 	std::array<float, 256> mix_l_{}, mix_r_{};

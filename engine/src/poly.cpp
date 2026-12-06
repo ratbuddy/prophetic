@@ -83,11 +83,9 @@ void PolySynth::set_voices(int n)
 		blend_fade_ = 0;
 		gain_ = gain_target_;
 	}
-	for (int k = n; k < voices_; k++)   // dropped: released, silenced, faded out (render)
+	for (int k = n; k < voices_; k++)   // dropped: released (every key it holds), silenced, faded out (render)
 	{
-		if (held_[k])
-			v_[k]->note_off(note_[k]);
-		held_[k] = false;
+		release_all(k);
 		note_[k] = -1;
 		v_[k]->midi_cc(123, 0);
 		v_[k]->midi_cc(120, 0);
@@ -132,6 +130,7 @@ bool PolySynth::set_layer(bool on)
 				fading_--;
 			}
 			held_[k] = false;
+			keys_[k].reset();
 			note_[k] = -1;
 			when_[k] = ++clock_;
 		}
@@ -144,9 +143,7 @@ bool PolySynth::set_layer(bool on)
 	{
 		for (int k = voices_; k < 2 * voices_; k++)   // released and silenced; their oscillators fade out (render)
 		{
-			if (held_[k])
-				v_[k]->note_off(note_[k]);
-			held_[k] = false;
+			release_all(k);
 			note_[k] = -1;
 			v_[k]->midi_cc(123, 0);
 			v_[k]->midi_cc(120, 0);
@@ -165,17 +162,10 @@ void PolySynth::layer_note_on(int note, int velocity)
 {
 	if (!layer_)
 		return;
-	if (voices_ == 1)
-	{
-		v_[1]->note_on(note, velocity);
-		return;
-	}
-	for (int k = 0; k < voices_; k++)
-		if (held_[k] && note_[k] == note)
+	for (int k = 0; k < voices_; k++)   // the voice holding the key (one voice: voice 0), mirrored
+		if (keys_[k].test(size_t(note & 127)))
 		{
-			v_[k + voices_]->note_on(note, velocity);
-			held_[k + voices_] = true;
-			note_[k + voices_] = note;
+			press(k + voices_, note, velocity);
 			return;
 		}
 }
@@ -186,18 +176,47 @@ void PolySynth::match_controllers(int first)
 		v_[k]->match_controllers(*v_[0]);
 }
 
+void PolySynth::press(int k, int note, int velocity)
+{
+	v_[k]->note_on(note, velocity);
+	keys_[k].set(size_t(note & 127));
+	note_[k] = note;
+	held_[k] = true;
+	when_[k] = ++clock_;
+}
+
+void PolySynth::release(int k, int note, int velocity)
+{
+	if (!keys_[k].test(size_t(note & 127)))
+		return;
+	v_[k]->note_off(note, velocity);
+	keys_[k].reset(size_t(note & 127));
+	if (keys_[k].none())
+	{
+		held_[k] = false;
+		when_[k] = ++clock_;
+	}
+}
+
+void PolySynth::release_all(int k)
+{
+	for (int n = 0; n < 128 && keys_[k].any(); n++)
+		release(k, n, 0);
+	held_[k] = false;
+}
+
 void PolySynth::note_on(int note, int velocity)
 {
-	if (voices_ == 1)
+	if (voices_ == 1)   // every note to voice 0, as the Prophecy (its keys kept: see keys_)
 	{
-		v_[0]->note_on(note, velocity);
+		press(0, note, velocity);
 		if (layer_)
-			v_[1]->note_on(note, velocity);
+			press(1, note, velocity);
 		return;
 	}
 	int k = -1;
 	for (int i = 0; i < voices_; i++)   // the same key again: its voice retriggers
-		if (held_[i] && note_[i] == note)
+		if (keys_[i].test(size_t(note & 127)))
 		{
 			k = i;
 			break;
@@ -206,50 +225,29 @@ void PolySynth::note_on(int note, int velocity)
 		for (int i = 0; i < voices_; i++)   // a free voice: the one released longest ago
 			if (!held_[i] && (k < 0 || when_[i] < when_[k]))
 				k = i;
-	if (k < 0)   // every voice held: the one holding its note longest
+	if (k < 0)   // every voice held: the one holding its note longest, released (every key it holds)
 	{
 		k = 0;
 		for (int i = 1; i < voices_; i++)
 			if (when_[i] < when_[k])
 				k = i;
-		v_[k]->note_off(note_[k]);
+		release_all(k);
 		if (layer_)
-			v_[k + voices_]->note_off(note_[k]);
+			release_all(k + voices_);
 	}
-	v_[k]->note_on(note, velocity);
-	note_[k] = note;
-	held_[k] = true;
-	when_[k] = ++clock_;
+	press(k, note, velocity);
 	if (layer_)   // the second layer: the same note on the voice mirroring it
-	{
-		v_[k + voices_]->note_on(note, velocity);
-		note_[k + voices_] = note;
-		held_[k + voices_] = true;
-	}
+		press(k + voices_, note, velocity);
 }
 
 void PolySynth::note_off(int note, int velocity)
 {
-	if (voices_ == 1)
+	for (int k = 0; k < voices_; k++)   // every voice holding the key (see keys_)
 	{
-		v_[0]->note_off(note, velocity);
+		release(k, note, velocity);
 		if (layer_)
-			v_[1]->note_off(note, velocity);
-		return;
+			release(k + voices_, note, velocity);
 	}
-	for (int k = 0; k < voices_; k++)
-		if (held_[k] && note_[k] == note)
-		{
-			v_[k]->note_off(note, velocity);
-			held_[k] = false;
-			when_[k] = ++clock_;
-			if (layer_ && held_[k + voices_] && note_[k + voices_] == note)
-			{
-				v_[k + voices_]->note_off(note, velocity);
-				held_[k + voices_] = false;
-			}
-			return;
-		}
 }
 
 void PolySynth::poly_pressure(int note, int value, Synth::KnobMoves *moved)
@@ -264,7 +262,7 @@ void PolySynth::poly_pressure(int note, int value, Synth::KnobMoves *moved)
 	if (moved)
 		moved->count = 0;
 	for (int k = 0; k < voices_; k++)
-		if (held_[k] && note_[k] == note)
+		if (keys_[k].test(size_t(note & 127)))
 		{
 			v_[k]->aftertouch(value, k == 0 ? moved : nullptr);
 			if (layer_)
@@ -306,6 +304,12 @@ Synth::Nrpn PolySynth::midi_cc(int cc, int value, Synth::KnobMoves *moved)
 	const Synth::Nrpn n = v_[from_]->midi_cc(cc, value, moved);
 	for (int k = from_ + 1; k < to_; k++)
 		v_[k]->midi_cc(cc, value, nullptr);
+	if (cc == 120 || cc == 123)   // All Sound / Notes Off: the engines let go of every key
+		for (int k = from_; k < to_; k++)
+		{
+			keys_[size_t(k)].reset();
+			held_[size_t(k)] = false;
+		}
 	return n;
 }
 
