@@ -293,12 +293,55 @@ void voice_change_tests(AEffect *(*entry)(audioMasterCallback))
 	       { 1.6, 0x80, 64 }, { 1.7, 0x80, 67 } });
 }
 
+// Brass (program 19) and the mod wheel, as on the Prophecy. Wheel 2 sends CC#1 in every factory program, and on the
+// brass programs it works as breath: down (0, where a program change leaves Prophetic's Wheel 2), a note two octaves
+// below the one before takes over a second to sound; up, at once. The Prophecy itself (MAME, korgpro20, the same V55
+// messages, CC1 = 0 after the program): 59 0.9 s after 83 silent for 1.4 s; with the wheel at 64: at once (MPC,
+// 2026-12-05: the pads a bank down). Alone: plugin_test <library> jump
+void note_jump_tests(AEffect *(*entry)(audioMasterCallback))
+{
+	auto onset = [&](int before, float wheel2) {   // seconds from note 59's note-on to half its level
+		Instance v(entry);
+		v.disp(effSetProgram, 0, 19);
+		v.run(1.0);
+		v.e->setParameter(v.e, v.param("Wheel 2"), wheel2);
+		v.run(0.2);
+		if (before >= 0)
+		{
+			v.midi(0x90, before, 127);
+			v.run(1.9);
+			v.midi(0x80, before, 64);
+			v.run(0.9);
+		}
+		v.midi(0x90, 59, 127);
+		std::vector<double> w;
+		for (int k = 0; k < 50; k++)
+			w.push_back(v.run(0.05));
+		const double level = w.back();
+		for (size_t k = 0; k < w.size(); k++)
+			if (w[k] > 0.5 * level)
+				return 0.05 * double(k + 1);
+		return 99.0;
+	};
+	const double down0 = onset(83, 0.0f), alone0 = onset(-1, 0.0f), down64 = onset(83, 64.0f / 127.0f), up64 = onset(47, 64.0f / 127.0f);
+	std::printf("     program 19, note 59 at half level: Wheel 2 at 0: %.2f s after 83, %.2f s alone; at 64: %.2f s after 83, %.2f s after 47\n",
+	            down0, alone0, down64, up64);
+	check(down0 > 0.8 && down0 < 3.0, "Wheel 2 down: a brass note two octaves below the one before sounds late, as on the Prophecy");
+	check(down64 <= 0.3 && up64 <= 0.3, "Wheel 2 up: it sounds at once, as on the Prophecy");
+}
+
 int main(int argc, char **argv)
 {
 	if (argc < 2) { std::fprintf(stderr, "usage: %s <plugin library>\n", argv[0]); return 2; }
 	void *lib = open_lib(argv[1]);
 	auto entry = lib ? (AEffect *(*)(audioMasterCallback))sym(lib, "VSTPluginMain") : nullptr;
 	if (!entry) { std::fprintf(stderr, "cannot load %s\n", argv[1]); return 2; }
+	if (argc > 2 && std::strcmp(argv[2], "jump") == 0)
+	{
+		note_jump_tests(entry);
+		std::printf("%s (%d failures)\n", fails ? "FAIL" : "PASS", fails);
+		return fails ? 1 : 0;
+	}
 	if (argc > 2 && std::strcmp(argv[2], "voices") == 0)
 	{
 		voice_change_tests(entry);
@@ -1667,6 +1710,7 @@ int main(int argc, char **argv)
 		}
 	}
 	voice_change_tests(entry);
+	note_jump_tests(entry);
 	host_notify_tests(entry);
 	std::printf("%s (%d failures)\n", fails ? "FAIL" : "PASS", fails);
 	return fails ? 1 : 0;

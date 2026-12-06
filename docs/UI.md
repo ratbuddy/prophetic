@@ -186,6 +186,14 @@ from not moving them. A project saved with Wheel 2 at 127 reopens with it there 
 like the same project with Wheel 2 at 0 and CC#1 127. On the device (MPC Live III, MPC OS 3.10.1, 2026-12-01) the
 wheels and the ribbon play as expected.
 
+On the brass programs Wheel 2 (CC#1) works as breath. Down, as a program change leaves it, a note well below the
+one before speaks late: on program 19, note 59 0.9 s after 83 reaches half its level after 1.35 s (an MPC pad bank
+down, 2026-12-05). The Prophecy does the same: its firmware in MAME, given the same messages with CC#1 at 0, keeps
+that note silent for 1.4 s, and with CC#1 at 64 plays it at once, as Prophetic does with Wheel 2 at 64 (0.10 s).
+Raise Wheel 2 for the brass programs. (The program bursts captured from MAME end with CC#1 at 64, the emulated
+wheel's resting value; Prophetic sends the wheel's own position after them, 0 unless you move it, as a Prophecy
+with its wheel down would.)
+
 ## Model pages (plugin parameters 739-770)
 
 A page list is fixed when the plugin loads (a tab cannot be shown or hidden), so instead of one page per oscillator
