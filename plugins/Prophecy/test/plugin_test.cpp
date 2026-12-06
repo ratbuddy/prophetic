@@ -10,6 +10,7 @@
 #include "mpc_vst2_abi.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <fstream>
@@ -43,8 +44,17 @@ void check(bool ok, const char *what)
 		fails++;
 }
 
-VstIntPtr host_cb(AEffect *, VstInt32 op, VstInt32, VstIntPtr, void *, float)
+// audioMasterAutomate (op 0) per parameter: how often the plugin told the host a value moved, and the last value
+std::atomic<int> automated[4096];
+std::atomic<float> automated_value[4096];
+
+VstIntPtr host_cb(AEffect *, VstInt32 op, VstInt32 index, VstIntPtr, void *, float opt)
 {
+	if (op == 0 && index >= 0 && index < 4096)
+	{
+		automated_value[index].store(opt);
+		automated[index]++;
+	}
 	return op == 1 /* audioMasterVersion */ ? 2400 : 0;
 }
 
@@ -157,12 +167,97 @@ std::vector<char> edit_chunk(const std::vector<char> &c, std::uint32_t keep, con
 
 } // namespace
 
+// The MPC keeps its own copy of every parameter: a value the plugin changes itself (a CC turn of a page's
+// control) is told to it with audioMasterAutomate, from the port thread; a display-only one (MIDI In) is not.
+// Save turned step by step past its middle, as the MPC's data wheel does, writes one file, not one a step;
+// a press comes back to 0, told to the host. Alone: plugin_test <library> notify
+void host_notify_tests(AEffect *(*entry)(audioMasterCallback))
+{
+	namespace fs = std::filesystem;
+	const fs::path user = "../../Content/User";
+	auto newest = [&] {
+		fs::path n;
+		std::error_code ec;
+		if (fs::exists(user, ec))
+			for (const auto &f : fs::directory_iterator(user, ec))
+				if (f.path().filename().string().rfind("Prophetic_", 0) == 0 && f.path().filename() > n.filename())
+					n = f.path();
+		return n;
+	};
+	auto files = [&] {
+		int n = 0;
+		std::error_code ec;
+		if (fs::exists(user, ec))
+			for (const auto &f : fs::directory_iterator(user, ec))
+				if (f.path().filename().string().rfind("Prophetic_", 0) == 0)
+					n++;
+		return n;
+	};
+	Instance a(entry);
+	a.disp(effSetProgram, 0, 0);
+	a.run(0.3);
+	const int cut = a.param("F1 Cutoff"), in1 = a.param("MIDI In 1"), save = a.param("Save");
+	std::this_thread::sleep_for(std::chrono::milliseconds(100));
+	for (auto &n : automated)
+		n.store(0);
+	a.midi(0xb0, 119, 1);    // CC Mode Rel 64
+	a.midi(0xb0, 118, 11);   // grid A: FILTER > FILTER1
+	a.midi(0xb0, 103, 65);   // its control 2 (F1 Cutoff) one step up
+	a.run(0.01);
+	for (int i = 0; i < 50 && automated[cut].load() == 0; i++)
+		std::this_thread::sleep_for(std::chrono::milliseconds(10));
+	const float told = automated_value[cut].load(), now = a.e->getParameter(a.e, cut);
+	std::printf("     CC 103 +1 on FILTER1: F1 Cutoff told to the host %d time(s), %.4f (the plugin holds %.4f); MIDI In 1 told %d time(s)\n",
+	            automated[cut].load(), told, now, automated[in1].load());
+	check(automated[cut].load() >= 1 && std::fabs(told - now) < 1e-6f && automated[in1].load() == 0,
+	      "a control a CC turns is told to the host (audioMasterAutomate); MIDI In is not");
+	const int had = files();
+	for (float v : { 0.45f, 0.55f, 0.65f, 0.75f, 0.85f })   // the wheel: the host's value, step by step
+	{
+		a.e->setParameter(a.e, save, v);
+		a.run(0.01);
+	}
+	for (int i = 0; i < 100 && files() < had + 1; i++)
+		std::this_thread::sleep_for(std::chrono::milliseconds(10));
+	std::this_thread::sleep_for(std::chrono::milliseconds(500));   // the log thread: any further file
+	const int turn = files() - had;
+	// one press and nothing after it: Save back at 0, and the host told so
+	a.e->setParameter(a.e, save, 0.2f);
+	a.run(0.01);
+	automated[save].store(0);
+	a.e->setParameter(a.e, save, 0.9f);
+	a.run(0.01);
+	for (int i = 0; i < 100 && files() < had + turn + 1; i++)
+		std::this_thread::sleep_for(std::chrono::milliseconds(10));
+	for (int i = 0; i < 50 && automated[save].load() == 0; i++)
+		std::this_thread::sleep_for(std::chrono::milliseconds(10));
+	const int press = files() - had - turn;
+	std::printf("     Save turned 0.45 -> 0.85 in five steps: %d file(s); then down and one press to 0.9: %d file(s), Save told to the host %d time(s), last %.2f, holds %.2f\n",
+	            turn, press, automated[save].load(), automated_value[save].load(), a.e->getParameter(a.e, save));
+	check(turn == 1, "Save turned past its middle step by step writes one file, not one a step");
+	check(press == 1 && automated[save].load() >= 1 && automated_value[save].load() == 0.0f && a.e->getParameter(a.e, save) == 0.0f,
+	      "a press of Save comes back to 0, told to the host");
+	std::error_code ec;
+	for (int k = 0; k < turn + press; k++)   // the test's own files
+	{
+		const fs::path f = newest();
+		if (!f.empty())
+			fs::remove(f, ec);
+	}
+}
+
 int main(int argc, char **argv)
 {
 	if (argc < 2) { std::fprintf(stderr, "usage: %s <plugin library>\n", argv[0]); return 2; }
 	void *lib = open_lib(argv[1]);
 	auto entry = lib ? (AEffect *(*)(audioMasterCallback))sym(lib, "VSTPluginMain") : nullptr;
 	if (!entry) { std::fprintf(stderr, "cannot load %s\n", argv[1]); return 2; }
+	if (argc > 2 && std::strcmp(argv[2], "notify") == 0)
+	{
+		host_notify_tests(entry);
+		std::printf("%s (%d failures)\n", fails ? "FAIL" : "PASS", fails);
+		return fails ? 1 : 0;
+	}
 
 	std::vector<char> saved;
 	double stock = 0;
@@ -1518,6 +1613,7 @@ int main(int argc, char **argv)
 				fs::remove(newest, ec);
 		}
 	}
+	host_notify_tests(entry);
 	std::printf("%s (%d failures)\n", fails ? "FAIL" : "PASS", fails);
 	return fails ? 1 : 0;
 }

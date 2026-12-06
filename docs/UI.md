@@ -56,6 +56,10 @@ then set Morph To to the saved copy. The file holds the program's record with ev
 "Prophetic"), its Controller Assignment and Performance Editor data. The plugin only adds files: rename or remove
 them from a computer (the MPC's computer mode shows its drives).
 
+A press of Save (a knob) or Capture (a switch) is its value going from below the middle to above it: a turn of the
+Save knob past its middle saves once, however many steps the turn has. The plugin then puts it back to 0 and tells
+the MPC. Up to 0.3.0 every further step of the turn was another press (one file a step).
+
 | Case | What the engine does |
 |---|---|
 | Only numbers differ (the same OSC Set, the same chain switches) | one engine: every number glides (yours + (target - yours) x Morph), the models' parameters included; the oscillator and LFO switches (if any differ) switch at 50%. No extra CPU |
@@ -231,6 +235,7 @@ A setup for the Intech EN16 (16 relative encoders, its pushes as the 8 keys): [E
 | Page | Grid A Page / Grid B Page (PLAY > MIDI; saved with the project); a grid's CC 118 sets its own |
 | The Prophecy's own CCs | unchanged: the Prophecy routes only CC#0-95 (and CC19-23 turn the Perf Knobs), so no program hears CC 102-119, and they do not reach the engine |
 | Timing | the edit reaches the engine with the next block (128 samples, about 3 ms) |
+| The MPC's screen | the MPC keeps its own copy of every parameter, so a value Prophetic changes itself (a grid's turn or page, FOLLOW and MODEL helpers, CC Mode, NRPN and SysEx edits, the PE knobs) is told to it with `audioMasterAutomate`, from the MIDI port's thread every 20 ms (never the audio thread); MIDI In 1-3 and Follow Name 1-16, text only, are not (a recording would write them as automation). Up to 0.3.0 nothing was told: an EN16 on the MPC moved nothing on the screen (2026-12-05) |
 
 ### PLAY > MIDI (plugin parameters 771-775 and MIDI In 1-3, MIDI Log)
 

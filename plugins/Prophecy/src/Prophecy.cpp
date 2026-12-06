@@ -713,8 +713,54 @@ public:
 		scratchR_.assign(size_t(maxBlockSize) * 2 + 64, 0.0f);
 	}
 
+	// A value the plugin changes itself (a controller's CC, NRPN or SysEx edits, the PE knobs, the MODEL and FOLLOW
+	// helpers, Save and Capture coming back up): the MPC keeps its own copy of every parameter and does not read
+	// ours back while a page is shown, so it is told with audioMasterAutomate, from the port thread (notify_host),
+	// never the audio thread. The framework's writes (the host, a project, a program) do not come through here.
+	void set(int i, float plain)
+	{
+		mpc::Plugin::set(i, plain);
+		if (i >= 0 && i < kNumParams && !display_only(i))
+			notify_[size_t(i) >> 5].fetch_or(1u << (i & 31), std::memory_order_relaxed);
+	}
+
+	// shown text, not values: not told to the host (it would write them into automation while recording)
+	static bool display_only(int i)
+	{
+		return (i >= kMidiIn1 && i < kMidiIn1 + 3) || (i >= kFollowName1 && i < kFollowName1 + 16);
+	}
+
+	// port thread: tell the host about the values changed since the last call (once the host runs the plugin)
+	void notify_host()
+	{
+		if (!running_.load(std::memory_order_acquire))
+			return;
+		for (size_t w = 0; w < notify_.size(); w++)
+			for (std::uint32_t x = notify_[w].exchange(0, std::memory_order_relaxed), b = 0; x != 0; x >>= 1, b++)
+				if (x & 1)
+					notifyHostParameterChanged(int(w * 32 + b));
+	}
+
+	// Save and Capture back up after a press: a write of the plugin's own, not a press of the host's
+	void own_reset(int i)
+	{
+		own_reset_.store(true, std::memory_order_relaxed);
+		set(i, 0.0f);
+		own_reset_.store(false, std::memory_order_relaxed);
+	}
+
 	void parameterChanged(int index, float plain) override
 	{
+		// Save (a knob on PLAY > MORPH) and Capture (a toggle): a press is the host's value going from below the
+		// middle to above it. The plugin puts it back to 0 and tells the host; a host that keeps its own value
+		// anyway sends the next steps of a turn from above the middle, which are no press.
+		if ((index == kSave || index == kCapture) && !own_reset_.load(std::memory_order_relaxed))
+		{
+			auto &last = index == kSave ? host_save_ : host_capture_;
+			if (last.exchange(plain) < 0.5f && plain >= 0.5f)
+				(index == kSave ? save_req_ : capture_req_).store(true, std::memory_order_release);
+			return;
+		}
 		if (index != kVolume)
 			return;
 		if (currentProgram() != ui_program_)
@@ -749,7 +795,7 @@ public:
 			out = t >= 0 ? kp::prm::text(kp::prm::kDefs[t], raw_of(t)) : "-";
 			return true;
 		}
-		if (index == kSave)   // the last file written (the button comes back up by itself)
+		if (index == kSave)   // the last file written (Save comes back to 0 after a press)
 		{
 			const int n = saved_number_.load();
 			char b[24] = "Save";
@@ -906,6 +952,7 @@ public:
 	{
 		if (!ok_)
 			return;
+		running_.store(true, std::memory_order_release);
 		const auto t_start = std::chrono::steady_clock::now();   // Engine Load: this whole block
 		// Voices: as many as have loaded (the rest join as they arrive); the voices added are
 		// brought up to date after this block's edits (resync_voices), the others play on
@@ -1075,17 +1122,19 @@ private:
 		applied_program_ = p;
 		helpers_fresh_ = true;   // the model helpers take the program's values, nothing is written back this block
 		restoring_ = keep_values;
+		// the values below are not told to the host (mpc::Plugin::set): it picked the program or restored the
+		// project, and reads them itself
 		synth_.program(p);
 		synth_.midi_cc(1, mod_);
 		for (int i = 0; i < kp::prm::kCount; i++)
 		{
 			baseline_[i] = preset_raw_[p][i];
 			if (!keep_values)
-				set(kFirstProgParam + i, plain_of(i, baseline_[i]));
+				mpc::Plugin::set(kFirstProgParam + i, plain_of(i, baseline_[i]));
 		}
 		porta_ = synth_.program_porta(p);
 		if (!keep_values)
-			set(kPorta, porta_ ? 1.0f : 0.0f);
+			mpc::Plugin::set(kPorta, porta_ ? 1.0f : 0.0f);
 		// Performance Editor: the engine now has the program's set switches and stored knob positions.
 		// The knobs show, and the engine takes as its knob positions without applying anything (the
 		// sound stays the program's), the positions that agree best with the program's own values
@@ -1098,19 +1147,19 @@ private:
 			knob_pos_[k] = pe.valid ? pe.knob[k] : 0;
 			synth_.set_perf_position(k, knob_pos_[k]);
 			if (!keep_values)
-				set(kKnob1 + k, float(knob_pos_[k]));
+				mpc::Plugin::set(kKnob1 + k, float(knob_pos_[k]));
 		}
 		for (int s = 0; s < kp::pe::kSets; s++)
 		{
 			pe_on_[s] = pe.valid && ((pe.sw >> s) & 1);
 			if (!keep_values)
-				set(kPeSw1 + s, pe_on_[s] ? 1.0f : 0.0f);
+				mpc::Plugin::set(kPeSw1 + s, pe_on_[s] ? 1.0f : 0.0f);
 		}
 		for (int k = 0; k < 9; k++)
 		{
 			ca_shown_[k] = preset_assign_[p][k];
 			if (!keep_values)
-				set(kCtlAssign1 + k, float(ca_shown_[k]));
+				mpc::Plugin::set(kCtlAssign1 + k, float(ca_shown_[k]));
 		}
 		ctl_sent_.fill(0);   // the program change set the assigned controllers to 0: re-send the positions
 		pe_refresh_ = true;   // the Define editor shows the new program's slot
@@ -1390,15 +1439,15 @@ private:
 	// Morph, each block before the edits go out: Capture, the target, the second layer and its gains
 	void morph_update(int frames)
 	{
-		if (getBool(kSave))   // a press: the sound you play into a SysEx file (written by the log thread)
+		if (save_req_.exchange(false, std::memory_order_acquire))   // a press (parameterChanged): the sound you play into a SysEx file (written by the log thread)
 		{
-			set(kSave, 0.0f);
+			own_reset(kSave);
 			save_program();
 		}
 		const int os = osc_set_index();
-		if (getBool(kCapture))   // the sound you play into the capture slot Morph To shows (a program: Capture 1)
+		if (capture_req_.exchange(false, std::memory_order_acquire))   // the sound you play into the capture slot Morph To shows (a program: Capture 1)
 		{
-			set(kCapture, 0.0f);
+			own_reset(kCapture);
 			const int to = getInt(kMorphTo), slot = to < kCaptures ? to : 0;
 			auto c = captures_;
 			c[size_t(slot)].base = applied_program_;
@@ -1661,7 +1710,8 @@ private:
 			}
 			if (!port)
 			{
-				std::this_thread::sleep_for(std::chrono::milliseconds(100));
+				notify_host();   // the values the plugin changed: on the MPC's screen within 20 ms
+				std::this_thread::sleep_for(std::chrono::milliseconds(20));
 				continue;
 			}
 			port->wait(10);
@@ -1682,6 +1732,7 @@ private:
 				feedback(*port, fb_page, fb_val);
 				next_fb = now + std::chrono::milliseconds(20);
 			}
+			notify_host();
 		}
 		port.reset();
 		port_state_.store(kPortOff);
@@ -2501,6 +2552,11 @@ private:
 	std::array<std::uint32_t, kLogRing> log_msg_{}, log_frame_{};
 	std::atomic<std::uint32_t> log_head_{ 0 };
 	std::atomic<bool> log_on_{ false }, log_quit_{ false };
+	std::array<std::atomic<std::uint32_t>, (kNumParams + 31) / 32> notify_{};   // set(): values to tell the host
+	std::atomic<bool> running_{ false };                               // process() has run: the host takes notifications
+	std::atomic<bool> own_reset_{ false };                             // own_reset() is writing Save / Capture
+	std::atomic<float> host_save_{ 0.0f }, host_capture_{ 0.0f };      // the host's last Save / Capture values
+	std::atomic<bool> save_req_{ false }, capture_req_{ false };       // a press, for the audio thread
 	std::atomic<double> log_rate_{ 44100.0 };
 	std::uint64_t frames_ = 0;
 	bool log_playing_ = false;
