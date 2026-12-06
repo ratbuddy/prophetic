@@ -235,7 +235,7 @@ A setup for the Intech EN16 (16 relative encoders, its pushes as the 8 keys): [E
 | Page | Grid A Page / Grid B Page (PLAY > MIDI; saved with the project); a grid's CC 118 sets its own |
 | The Prophecy's own CCs | unchanged: the Prophecy routes only CC#0-95 (and CC19-23 turn the Perf Knobs), so no program hears CC 102-119, and they do not reach the engine |
 | Timing | the edit reaches the engine with the next block (128 samples, about 3 ms) |
-| The MPC's screen | the MPC keeps its own copy of every parameter, so a value Prophetic changes itself (a grid's turn or page, FOLLOW and MODEL helpers, CC Mode, NRPN and SysEx edits, the PE knobs) is told to it with `audioMasterAutomate`, from the MIDI port's thread every 20 ms (never the audio thread); MIDI In 1-3 and Follow Name 1-16, text only, are not (a recording would write them as automation). Up to 0.3.0 nothing was told: an EN16 on the MPC moved nothing on the screen (2026-12-05) |
+| The MPC's screen | the MPC keeps its own copy of every parameter, so a value Prophetic changes itself (a grid's turn or page, FOLLOW and MODEL helpers, CC Mode, NRPN and SysEx edits, the PE knobs) is told to it with `audioMasterAutomate`, from the MIDI port's thread every 20 ms (never the audio thread); MIDI In 1-3 and Follow Name 1-16, text only, are not (a recording would write them as automation). Up to 0.3.0 nothing was told: an EN16 on the MPC moved nothing on the screen; told, the screen follows it (MPC Live III, 2026-12-05) |
 
 ### PLAY > MIDI (plugin parameters 771-775 and MIDI In 1-3, MIDI Log)
 
